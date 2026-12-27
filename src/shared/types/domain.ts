@@ -70,14 +70,18 @@ export type FavoriteItem = z.infer<typeof FavoriteItemSchema>;
 
 export const PurchaseHistoryEntrySchema = z.object({
   id: z.string().min(1),
+  tripId: z.string().nullable().optional(),
   rawName: z.string().min(1),
   canonicalName: z.string().min(1),
   category: CategorySchema.catch('mercearia'),
   quantity: z.number().positive().default(1),
   unit: UnitSchema.default('un'),
   unitPrice: z.number().min(0).default(0),
+  /** Valor total pago no item (null quando sem preço informado) */
+  price: z.number().min(0).nullable().optional(),
   purchasedAt: z.string(),
   purchasedBy: z.string().min(1),
+  checkedBy: z.string().nullable().optional(),
 });
 
 export type PurchaseHistoryEntry = z.infer<typeof PurchaseHistoryEntrySchema>;

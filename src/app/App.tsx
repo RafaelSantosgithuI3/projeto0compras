@@ -3,10 +3,12 @@ import {
   ShoppingCart,
   Star,
   Sparkles,
+  History,
   Wifi,
   WifiOff,
   Sun,
   Settings,
+  RefreshCw,
 } from 'lucide-react';
 import { AuthScreen } from '@/features/auth/AuthScreen';
 import { useSessionStore } from '@/features/auth/sessionStore';
@@ -14,6 +16,7 @@ import { SettingsSheet } from '@/features/calendar/SettingsSheet';
 import { FavoritesView } from '@/features/favorites/FavoritesView';
 import { ForecastView } from '@/features/forecast/ForecastView';
 import { useForecastStore } from '@/features/forecast/historyStore';
+import { HistoryView } from '@/features/history/HistoryView';
 import { ShoppingListView } from '@/features/shopping-list/ShoppingListView';
 import { useShoppingStore } from '@/features/shopping-list/shoppingStore';
 import { StatusBadge } from '@/shared/components/StatusBadge';
@@ -24,11 +27,13 @@ import { cn } from '@/shared/utils/cn';
 import { daysBetween } from '@/shared/utils/dateUtils';
 import { formatCurrency } from '@/shared/utils/formatCurrency';
 import { HouseholdSyncProvider } from './HouseholdSyncProvider';
+import { useSyncStore } from './syncStore';
 
-type TabId = 'list' | 'favorites' | 'forecast';
+type TabId = 'list' | 'favorites' | 'forecast' | 'history';
 
 function MainShell() {
   const { userName, houseCode, mode } = useSessionStore();
+  const { isSyncing, triggerResync } = useSyncStore();
   const isOnline = useOnlineStatus();
   const wakeLock = useWakeLock();
   const showToast = useToastStore((s) => s.showToast);
@@ -88,21 +93,39 @@ function MainShell() {
                   </StatusBadge>
                 ) : null}
               </div>
-              <p className="text-[11px] text-[#b0b0b0] flex items-center gap-1.5 mt-0.5">
-                <span className="truncate">{userName}</span>
+              <div className="text-[11px] text-[#b0b0b0] flex items-center gap-1.5 mt-0.5 flex-wrap">
+                <span className="truncate max-w-[90px]">{userName}</span>
                 <span>•</span>
                 {isOnline ? (
                   <span className="inline-flex items-center gap-1 text-[#10b981] font-semibold">
                     <Wifi className="h-3 w-3" />
-                    Online/Sincronizado
+                    Online
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 text-[#f59e0b] font-semibold">
                     <WifiOff className="h-3 w-3" />
-                    Offline/Salvo localmente
+                    Offline
                   </span>
                 )}
-              </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerResync();
+                    showToast('Sincronizando lista...', 'info');
+                  }}
+                  title="Forçar sincronização agora"
+                  aria-label="Sincronizar"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3c3c3c] border border-[#4a4a4a] text-[10px] font-semibold text-[#f5f5f5] hover:border-[#10b981] transition-colors cursor-pointer"
+                >
+                  <RefreshCw
+                    className={cn(
+                      'h-3 w-3 text-[#10b981]',
+                      isSyncing && 'animate-spin',
+                    )}
+                  />
+                  <span>Sincronizar</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
@@ -154,15 +177,16 @@ function MainShell() {
         {activeTab === 'list' && <ShoppingListView />}
         {activeTab === 'favorites' && <FavoritesView />}
         {activeTab === 'forecast' && <ForecastView />}
+        {activeTab === 'history' && <HistoryView />}
       </main>
 
-      {/* Navegação Inferior Fixa com 3 Abas: Lista, Frequentes e Previsões */}
+      {/* Navegação Inferior Fixa: Lista, Frequentes, Previsões e Histórico */}
       <nav
         className="fixed bottom-0 inset-x-0 z-40 bg-[#212121]/95 backdrop-blur-md border-t border-[#4a4a4a]"
         style={{ paddingBottom: 'var(--safe-bottom)' }}
         aria-label="Navegação principal"
       >
-        <div className="max-w-lg mx-auto grid grid-cols-3 h-16 px-2">
+        <div className="max-w-lg mx-auto grid grid-cols-4 h-16 px-1">
           {(
             [
               {
@@ -185,6 +209,13 @@ function MainShell() {
                 icon: Sparkles,
                 badge: urgentForecastCount,
                 badgeColor: 'bg-[#ef4444] text-white',
+              },
+              {
+                id: 'history',
+                label: 'Histórico',
+                icon: History,
+                badge: 0,
+                badgeColor: '',
               },
             ] as const
           ).map((tab) => {

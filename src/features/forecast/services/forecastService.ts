@@ -254,23 +254,30 @@ export async function processCompletedPurchaseForecasts(params: {
     history: existingHistory,
   });
 
-  // 1. Monta e salva novas entradas em purchaseHistory
+  // 1. Monta e salva novas entradas em purchaseHistory (com tripId, price e category)
+  const tripId = `trip_${Date.now()}`;
   const newEntries: PurchaseHistoryEntry[] = purchasedItems.map((item, idx) => {
     const aiMatch = geminiMap?.get(item.normalizedName);
     const canonicalName =
       aiMatch?.canonicalName ??
       resolveLocalCanonicalName(item.name, existingCanonicals);
+    const quantity = item.quantity || 1;
+    const itemTotalPrice =
+      item.unitPrice > 0 ? Number((quantity * item.unitPrice).toFixed(2)) : null;
 
     return {
       id: `ph-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      tripId,
       rawName: item.name,
       canonicalName,
       category: item.category,
-      quantity: item.quantity || 1,
+      quantity,
       unit: item.unit,
       unitPrice: item.unitPrice,
+      price: itemTotalPrice,
       purchasedAt: nowIso,
       purchasedBy,
+      checkedBy: item.checkedBy ?? purchasedBy,
     };
   });
 

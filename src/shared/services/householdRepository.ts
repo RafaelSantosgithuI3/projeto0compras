@@ -7,6 +7,7 @@ import {
   query,
   setDoc,
   updateDoc,
+  waitForPendingWrites,
   writeBatch,
 } from 'firebase/firestore';
 import { getFirestoreDb } from '@/config/firebase';
@@ -272,4 +273,22 @@ export function getHouseholdRepository(mode: StorageMode): HouseholdRepository {
     return demoRepository;
   }
   return firestoreRepository;
+}
+
+/**
+ * Tenta sincronizar escritas pendentes no Firestore quando a rede volta no 5G.
+ * Nunca trava a UI em caso de timeout/offline.
+ */
+export async function flushPendingSync(mode: StorageMode): Promise<void> {
+  if (mode !== 'firebase') return;
+  const db = getFirestoreDb();
+  if (!db) return;
+  try {
+    await Promise.race([
+      waitForPendingWrites(db),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 3500)),
+    ]);
+  } catch (err) {
+    console.warn('[Firestore] Aviso ao aguardar escritas pendentes:', err);
+  }
 }

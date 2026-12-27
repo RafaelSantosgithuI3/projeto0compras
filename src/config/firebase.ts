@@ -49,6 +49,7 @@ export function getFirestoreDb(): Firestore | null {
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
+        experimentalAutoDetectLongPolling: true,
       });
     } catch {
       // Fallback caso já tenha sido inicializado em hot-reload
