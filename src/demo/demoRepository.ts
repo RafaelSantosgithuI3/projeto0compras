@@ -242,12 +242,20 @@ class DemoHouseholdStore {
   async updatePurchaseHistoryPrice(
     houseCode: string,
     entryId: string,
-    payload: { price: number; unitPrice: number },
+    payload: { price: number; unitPrice: number; quantity?: number },
   ): Promise<void> {
     const data = this.read(houseCode);
     data.purchaseHistory = data.purchaseHistory.map((e) =>
       e.id === entryId
-        ? { ...e, price: payload.price, unitPrice: payload.unitPrice }
+        ? {
+            ...e,
+            price: payload.price,
+            unitPrice: payload.unitPrice,
+            quantity:
+              payload.quantity && payload.quantity > 0
+                ? payload.quantity
+                : e.quantity,
+          }
         : e,
     );
     this.write(houseCode, data);

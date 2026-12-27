@@ -315,7 +315,7 @@ export function ReceiptAuditSheet({
 
   const hasChangesToApply = Boolean(
     result &&
-      (result.priceDifferences.length > 0 || result.missingFromList.length > 0),
+      (result.matchedItems.length > 0 || result.missingFromList.length > 0),
   );
 
   const totalDiff =
@@ -626,7 +626,7 @@ export function ReceiptAuditSheet({
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-2 border-t border-[#4a4a4a] text-xs">
+            <div className="flex items-center justify-between pt-2 border-t border-[#4a4a4a] text-xs flex-wrap gap-2">
               <StatusBadge
                 variant="emerald"
                 icon={<CheckCircle2 className="h-3.5 w-3.5" />}
@@ -651,6 +651,15 @@ export function ReceiptAuditSheet({
                 </span>
               ) : null}
             </div>
+
+            {result.receiptDiscounts > 0 ? (
+              <div className="flex items-center justify-between text-xs pt-1 text-[#34d399]">
+                <span>Descontos na nota</span>
+                <span className="font-bold">
+                  -{formatCurrency(result.receiptDiscounts)}
+                </span>
+              </div>
+            ) : null}
           </div>
 
           {result.priceDifferences.length > 0 ? (

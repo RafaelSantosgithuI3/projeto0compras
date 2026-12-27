@@ -127,6 +127,7 @@ export function HistoryView() {
         ? auditingTrip.items.map((item) => ({
             id: item.id,
             name: item.rawName,
+            category: item.category,
             quantity: item.quantity,
             unit: item.unit,
             price: resolveItemPrice(item) ?? 0,
@@ -140,16 +141,20 @@ export function HistoryView() {
     const repo = getHouseholdRepository(mode);
     const now = new Date().toISOString();
 
-    for (const diff of audit.priceDifferences) {
-      const entry = auditingTrip.items.find((i) => i.id === diff.itemId);
+    // A nota fiscal sempre vale: sobrescreve preço e quantidade de TODOS os matchedItems
+    for (const matched of audit.matchedItems) {
+      const entry = auditingTrip.items.find((i) => i.id === matched.itemId);
       if (!entry) continue;
+      const nextQty =
+        matched.receiptQuantity > 0 ? matched.receiptQuantity : entry.quantity;
       const nextUnitPrice =
-        entry.quantity > 0
-          ? Number((diff.receiptPrice / entry.quantity).toFixed(4))
-          : diff.receiptPrice;
+        nextQty > 0
+          ? Number((matched.receiptTotalPrice / nextQty).toFixed(4))
+          : matched.receiptTotalPrice;
       await repo.updatePurchaseHistoryPrice(houseCode, entry.id, {
-        price: Number(diff.receiptPrice.toFixed(2)),
+        price: Number(matched.receiptTotalPrice.toFixed(2)),
         unitPrice: nextUnitPrice,
+        quantity: nextQty,
       });
     }
 

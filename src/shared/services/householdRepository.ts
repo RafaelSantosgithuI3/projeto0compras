@@ -93,7 +93,7 @@ export interface HouseholdRepository {
   updatePurchaseHistoryPrice: (
     houseCode: string,
     entryId: string,
-    payload: { price: number; unitPrice: number },
+    payload: { price: number; unitPrice: number; quantity?: number },
   ) => Promise<void>;
   upsertForecasts: (
     houseCode: string,
@@ -324,12 +324,16 @@ const firestoreRepository: HouseholdRepository = {
     if (!db) {
       return demoRepository.updatePurchaseHistoryPrice(houseCode, entryId, payload);
     }
+    const updatePayload: { price: number; unitPrice: number; quantity?: number } = {
+      price: payload.price,
+      unitPrice: payload.unitPrice,
+    };
+    if (typeof payload.quantity === 'number' && payload.quantity > 0) {
+      updatePayload.quantity = payload.quantity;
+    }
     await updateDoc(
       doc(db, 'households', houseCode, 'purchaseHistory', entryId),
-      {
-        price: payload.price,
-        unitPrice: payload.unitPrice,
-      },
+      updatePayload,
     );
   },
 

@@ -253,6 +253,7 @@ export function ShoppingListView() {
       checkedItems.map((i) => ({
         id: i.id,
         name: i.name,
+        category: i.category,
         quantity: i.quantity,
         unit: i.unit,
         price: Number((i.quantity * i.unitPrice).toFixed(2)),
@@ -261,33 +262,37 @@ export function ShoppingListView() {
   );
 
   const handleApplyCartReceiptAudit = async (audit: ReceiptAuditResult) => {
-    for (const diff of audit.priceDifferences) {
-      const target = checkedItems.find((i) => i.id === diff.itemId);
+    // A nota fiscal sempre vale: sobrescreve preço e quantidade de TODOS os matchedItems
+    for (const matched of audit.matchedItems) {
+      const target = checkedItems.find((i) => i.id === matched.itemId);
       if (!target) continue;
+      const nextQty =
+        matched.receiptQuantity > 0 ? matched.receiptQuantity : target.quantity;
       const nextUnitPrice =
-        target.quantity > 0
-          ? Number((diff.receiptPrice / target.quantity).toFixed(4))
-          : diff.receiptPrice;
-      await updateItemPrice({
+        nextQty > 0
+          ? Number((matched.receiptTotalPrice / nextQty).toFixed(4))
+          : matched.receiptTotalPrice;
+      await confirmScannedMatch({
         houseCode,
         mode,
-        item: target,
+        itemId: target.id,
+        quantity: nextQty,
+        unit: target.unit,
         unitPrice: nextUnitPrice,
+        userName,
       });
     }
 
     for (const extra of audit.missingFromList) {
-      const unitPrice =
-        extra.quantity > 0
-          ? Number((extra.receiptPrice / extra.quantity).toFixed(4))
-          : extra.receiptPrice;
+      const qty = extra.quantity > 0 ? extra.quantity : 1;
+      const unitPrice = Number((extra.receiptPrice / qty).toFixed(4));
       await addScannedItemToCart({
         houseCode,
         mode,
         userName,
         name: extra.receiptName,
         category: extra.category,
-        quantity: extra.quantity,
+        quantity: qty,
         unit: extra.unit,
         unitPrice,
       });
