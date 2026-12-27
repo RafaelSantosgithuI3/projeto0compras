@@ -110,7 +110,7 @@ export function AuthScreen() {
                 id="userName"
                 type="text"
                 autoComplete="given-name"
-                placeholder="Ex.: Rafael ou Camila"
+                placeholder="Ex.: Rafael ou Franciane"
                 value={userName}
                 onChange={(e) => setUserName(e.target.value)}
                 className="w-full h-12 px-4 rounded-xl border border-[#4a4a4a] bg-[#212121] text-[#f5f5f5] placeholder:text-[#7c7c7c] focus:border-[#10b981] focus:ring-2 focus:ring-[#10b981]/25 outline-none transition-all text-base"
