@@ -262,7 +262,7 @@ export function ShoppingListView() {
   );
 
   const handleApplyCartReceiptAudit = async (audit: ReceiptAuditResult) => {
-    // A nota fiscal sempre vale: sobrescreve preço e quantidade de TODOS os matchedItems
+    // 1. Match 1-para-1: sobrescreve quantidade, unidade e preço exatos da nota
     for (const matched of audit.matchedItems) {
       const target = checkedItems.find((i) => i.id === matched.itemId);
       if (!target) continue;
@@ -277,12 +277,32 @@ export function ShoppingListView() {
         mode,
         itemId: target.id,
         quantity: nextQty,
-        unit: target.unit,
+        unit: matched.receiptUnit,
         unitPrice: nextUnitPrice,
         userName,
       });
     }
 
+    // 2. Match 1-para-N: remove item genérico antigo e adiciona os itens reais da nota no carrinho
+    for (const group of audit.oneToManyMatches) {
+      await deleteItem({ houseCode, mode, itemId: group.listItemId });
+      for (const ri of group.receiptItems) {
+        const qty = ri.quantity > 0 ? ri.quantity : 1;
+        const unitPrice = Number((ri.receiptTotalPrice / qty).toFixed(4));
+        await addScannedItemToCart({
+          houseCode,
+          mode,
+          userName,
+          name: ri.receiptName,
+          category: ri.category,
+          quantity: qty,
+          unit: ri.unit,
+          unitPrice,
+        });
+      }
+    }
+
+    // 3. Itens extras da nota -> adiciona direto no carrinho + favoritos
     for (const extra of audit.missingFromList) {
       const qty = extra.quantity > 0 ? extra.quantity : 1;
       const unitPrice = Number((extra.receiptPrice / qty).toFixed(4));
@@ -296,6 +316,21 @@ export function ShoppingListView() {
         unit: extra.unit,
         unitPrice,
       });
+    }
+
+    // 4. Itens fora da nota -> desmarca do carrinho e zera preço (devolvidos como pendentes na lista)
+    for (const missing of audit.missingFromReceipt) {
+      const target = checkedItems.find((i) => i.id === missing.itemId);
+      if (!target) continue;
+      await toggleCheck({ houseCode, mode, item: target, userName });
+      if (target.unitPrice > 0) {
+        await updateItemPrice({
+          houseCode,
+          mode,
+          item: { ...target, checked: false, checkedBy: null, checkedAt: null },
+          unitPrice: 0,
+        });
+      }
     }
   };
 

@@ -9,6 +9,7 @@ import {
   type UnitType,
 } from '@/shared/types/domain';
 import { classifyItemCategory } from '@/shared/utils/classifyCategory';
+import { normalizeText } from '@/shared/utils/normalizeText';
 
 export interface AuditTargetItem {
   id: string;
@@ -20,30 +21,23 @@ export interface AuditTargetItem {
   price: number;
 }
 
-const GeminiMatchedItemSchema = z.object({
-  itemId: z.string().min(1),
-  receiptName: z.string().min(1),
-  receiptQuantity: z.number().positive().default(1),
-  receiptUnit: UnitSchema.catch('un'),
-  receiptTotalPrice: z.number().min(0),
-});
-
-const GeminiMissingFromListSchema = z.object({
+const GeminiReceiptLineSchema = z.object({
   receiptName: z.string().min(1),
   quantity: z.number().positive().default(1),
   unit: UnitSchema.catch('un'),
   category: CategorySchema.catch('outros'),
   receiptTotalPrice: z.number().min(0),
+  suggestedItemId: z.string().nullable().optional().default(null),
 });
 
-const GeminiRawAuditSchema = z.object({
+const GeminiRawReceiptSchema = z.object({
   receiptTotal: z.number().min(0).nullable().default(null),
   receiptDiscounts: z.number().min(0).default(0),
-  matchedItems: z.array(GeminiMatchedItemSchema).default([]),
-  missingFromList: z.array(GeminiMissingFromListSchema).default([]),
+  receiptItems: z.array(GeminiReceiptLineSchema).default([]),
 });
 
-type GeminiRawAudit = z.infer<typeof GeminiRawAuditSchema>;
+type GeminiReceiptLine = z.infer<typeof GeminiReceiptLineSchema>;
+type GeminiRawReceipt = z.infer<typeof GeminiRawReceiptSchema>;
 
 export interface MatchedReceiptItem {
   itemId: string;
@@ -53,6 +47,20 @@ export interface MatchedReceiptItem {
   receiptUnit: UnitType;
   listPrice: number;
   receiptTotalPrice: number;
+}
+
+export interface OneToManyReceiptMatch {
+  listItemId: string;
+  listName: string;
+  listPrice: number;
+  combinedReceiptPrice: number;
+  receiptItems: Array<{
+    receiptName: string;
+    quantity: number;
+    unit: UnitType;
+    category: CategoryId;
+    receiptTotalPrice: number;
+  }>;
 }
 
 export interface PriceDifference {
@@ -75,6 +83,9 @@ export interface MissingFromListItem {
 export interface MissingFromReceiptItem {
   itemId: string;
   listName: string;
+  category: CategoryId;
+  quantity: number;
+  unit: UnitType;
   listPrice: number;
 }
 
@@ -82,6 +93,7 @@ export interface ReceiptAuditResult {
   receiptTotal: number | null;
   receiptDiscounts: number;
   matchedItems: MatchedReceiptItem[];
+  oneToManyMatches: OneToManyReceiptMatch[];
   priceDifferences: PriceDifference[];
   missingFromList: MissingFromListItem[];
   missingFromReceipt: MissingFromReceiptItem[];
@@ -105,105 +117,246 @@ const ABBREVIATIONS_GUIDE = `GUIA DE ABREVIAÇÕES BRASILEIRAS DE SUPERMERCADO (
 - AMAC = Amaciante
 - REFR = Refrigerante`;
 
+function hasSharedWord(a: string, b: string): boolean {
+  const tokensA = new Set(
+    normalizeText(a)
+      .split(' ')
+      .filter((t) => t.length >= 3),
+  );
+  const tokensB = normalizeText(b)
+    .split(' ')
+    .filter((t) => t.length >= 3);
+  return tokensB.some((t) => tokensA.has(t));
+}
+
 /**
- * Toda a matemática e o pós-processamento determinístico ficam no TypeScript:
- * 1. Consolida eventuais itemId duplicados em matchedItems.
- * 2. Rede de segurança: cruza missingFromList vs missingFromReceipt por preço idêntico (<= R$ 0,05)
- *    e mesma categoria (ou match único de preço) e promove automaticamente para matchedItems.
- * 3. Calcula priceDifferences (> R$ 0,05), missingFromReceipt e matchedOkCount matematicamente.
+ * Busca um subconjunto de 2 a 5 itens da nota cuja soma dos preços bate com `targetPrice` (<= R$ 0,05).
  */
-function buildDeterministicAuditResult(
-  raw: GeminiRawAudit,
-  items: AuditTargetItem[],
-  favorites: FavoriteItem[],
-): ReceiptAuditResult {
-  const itemById = new Map<string, AuditTargetItem>();
-  for (const item of items) {
-    itemById.set(item.id, item);
+function findSubsetSumIndices(
+  candidates: Array<{ idx: number; price: number }>,
+  targetPrice: number,
+): number[] | null {
+  const pool = candidates.slice(0, 12);
+  let found: number[] | null = null;
+
+  function dfs(start: number, picked: number[], sum: number) {
+    if (found) return;
+    if (picked.length >= 2 && Math.abs(sum - targetPrice) <= 0.05) {
+      found = [...picked];
+      return;
+    }
+    if (picked.length >= 5 || sum > targetPrice + 0.06) return;
+
+    for (let i = start; i < pool.length; i++) {
+      const entry = pool[i]!;
+      picked.push(entry.idx);
+      dfs(i + 1, picked, Number((sum + entry.price).toFixed(2)));
+      picked.pop();
+    }
   }
 
-  // 1. Consolidar matchedItems válidos (somando se o mesmo itemId vier em mais de 1 entrada)
-  const matchedMap = new Map<string, MatchedReceiptItem>();
-  for (const m of raw.matchedItems) {
-    const listItem = itemById.get(m.itemId);
-    if (!listItem) continue;
+  dfs(0, [], 0);
+  return found;
+}
 
-    const existing = matchedMap.get(m.itemId);
-    if (existing) {
-      existing.receiptQuantity = Number(
-        (existing.receiptQuantity + m.receiptQuantity).toFixed(3),
-      );
-      existing.receiptTotalPrice = Number(
-        (existing.receiptTotalPrice + m.receiptTotalPrice).toFixed(2),
-      );
+/**
+ * Motor determinístico de reconciliação (Preço Primeiro, Variações 1-para-N, Nome Depois):
+ * Passo 1 — Match por Preço Exato (<= R$ 0,05)
+ * Passo 2 — Match por Soma de Variações (1-para-N, ex: 1 Sabonete -> 3 sabores somando igual)
+ * Passo 3 — Match por Nome/Semântica (suggestedItemId do Gemini)
+ * Passo 4 — Sobra: missingFromList (nota) e missingFromReceipt (lista)
+ */
+function reconcileReceiptDeterministically(
+  raw: GeminiRawReceipt,
+  listItems: AuditTargetItem[],
+  favorites: FavoriteItem[],
+): ReceiptAuditResult {
+  const listById = new Map<string, AuditTargetItem>();
+  for (const item of listItems) {
+    listById.set(item.id, item);
+  }
+
+  // Normaliza categorias e valida suggestedItemId
+  interface IndexedReceiptLine extends GeminiReceiptLine {
+    _idx: number;
+    resolvedCategory: CategoryId;
+    validSuggestedId: string | null;
+  }
+
+  const receiptPool: IndexedReceiptLine[] = raw.receiptItems.map((r, _idx) => ({
+    ...r,
+    _idx,
+    receiptTotalPrice: Number(r.receiptTotalPrice.toFixed(2)),
+    resolvedCategory:
+      r.category === 'outros'
+        ? classifyItemCategory(r.receiptName, favorites)
+        : r.category,
+    validSuggestedId:
+      r.suggestedItemId && listById.has(r.suggestedItemId)
+        ? r.suggestedItemId
+        : null,
+  }));
+
+  const usedReceiptIdx = new Set<number>();
+  const usedListId = new Set<string>();
+
+  const matchedItems: MatchedReceiptItem[] = [];
+  const oneToManyMatches: OneToManyReceiptMatch[] = [];
+
+  // =========================================================================
+  // PASSO 1 — Match 1-para-1 por Preço Exato (prioridade máxima, <= R$ 0,05)
+  // =========================================================================
+  for (const r of receiptPool) {
+    if (usedReceiptIdx.has(r._idx) || r.receiptTotalPrice <= 0) continue;
+
+    const exactPriceCandidates = listItems.filter(
+      (l) =>
+        !usedListId.has(l.id) &&
+        l.price > 0 &&
+        Math.abs(r.receiptTotalPrice - l.price) <= 0.05,
+    );
+
+    if (exactPriceCandidates.length === 0) continue;
+
+    let chosen: AuditTargetItem | undefined;
+    if (exactPriceCandidates.length === 1) {
+      chosen = exactPriceCandidates[0];
     } else {
-      matchedMap.set(m.itemId, {
-        itemId: listItem.id,
-        listName: listItem.name,
-        receiptName: m.receiptName,
-        receiptQuantity: m.receiptQuantity,
-        receiptUnit: m.receiptUnit,
-        listPrice: listItem.price,
-        receiptTotalPrice: Number(m.receiptTotalPrice.toFixed(2)),
+      // Desempate: suggestedItemId -> mesma categoria + palavra -> mesma categoria -> palavra parecida
+      chosen =
+        exactPriceCandidates.find((c) => c.id === r.validSuggestedId) ??
+        exactPriceCandidates.find(
+          (c) =>
+            c.category === r.resolvedCategory &&
+            hasSharedWord(c.name, r.receiptName),
+        ) ??
+        exactPriceCandidates.find((c) => c.category === r.resolvedCategory) ??
+        exactPriceCandidates.find((c) => hasSharedWord(c.name, r.receiptName));
+    }
+
+    if (chosen) {
+      usedReceiptIdx.add(r._idx);
+      usedListId.add(chosen.id);
+      matchedItems.push({
+        itemId: chosen.id,
+        listName: chosen.name,
+        receiptName: r.receiptName,
+        receiptQuantity: r.quantity,
+        receiptUnit: r.unit,
+        listPrice: chosen.price,
+        receiptTotalPrice: r.receiptTotalPrice,
       });
     }
   }
 
-  // 2. Preparar listas provisórias para rede de segurança determinística por preço
-  const remainingMissingFromList: MissingFromListItem[] = raw.missingFromList.map(
-    (extra) => ({
-      receiptName: extra.receiptName,
-      quantity: extra.quantity,
-      unit: extra.unit,
-      category:
-        extra.category === 'outros'
-          ? classifyItemCategory(extra.receiptName, favorites)
-          : extra.category,
-      receiptPrice: Number(extra.receiptTotalPrice.toFixed(2)),
-    }),
-  );
+  // =========================================================================
+  // PASSO 2 — Match por Soma de Variações (1-para-N)
+  // =========================================================================
+  for (const listItem of listItems) {
+    if (usedListId.has(listItem.id)) continue;
 
-  const unmatchedListItems = items.filter((i) => !matchedMap.has(i.id));
-  const finalMissingFromList: MissingFromListItem[] = [];
+    const remainingReceipt = receiptPool.filter((r) => !usedReceiptIdx.has(r._idx));
 
-  for (const extra of remainingMissingFromList) {
-    if (extra.receiptPrice > 0) {
-      const priceCandidates = unmatchedListItems.filter(
-        (listItem) =>
-          listItem.price > 0 &&
-          Math.abs(extra.receiptPrice - listItem.price) <= 0.05,
+    // 2a. Se o Gemini apontou 2+ linhas da nota para este mesmo listItem (variações/sabores)
+    const suggestedGroup = remainingReceipt.filter(
+      (r) => r.validSuggestedId === listItem.id,
+    );
+    if (suggestedGroup.length >= 2) {
+      const combinedPrice = Number(
+        suggestedGroup
+          .reduce((sum, r) => sum + r.receiptTotalPrice, 0)
+          .toFixed(2),
       );
-
-      const sameCategoryMatch = priceCandidates.find(
-        (c) => c.category === extra.category,
-      );
-      const autoMatch =
-        sameCategoryMatch ??
-        (priceCandidates.length === 1 ? priceCandidates[0] : undefined);
-
-      if (autoMatch) {
-        matchedMap.set(autoMatch.id, {
-          itemId: autoMatch.id,
-          listName: autoMatch.name,
-          receiptName: extra.receiptName,
-          receiptQuantity: extra.quantity,
-          receiptUnit: extra.unit,
-          listPrice: autoMatch.price,
-          receiptTotalPrice: extra.receiptPrice,
-        });
-        const removeIdx = unmatchedListItems.findIndex((i) => i.id === autoMatch.id);
-        if (removeIdx >= 0) {
-          unmatchedListItems.splice(removeIdx, 1);
-        }
-        continue;
-      }
+      usedListId.add(listItem.id);
+      suggestedGroup.forEach((r) => usedReceiptIdx.add(r._idx));
+      oneToManyMatches.push({
+        listItemId: listItem.id,
+        listName: listItem.name,
+        listPrice: listItem.price,
+        combinedReceiptPrice: combinedPrice,
+        receiptItems: suggestedGroup.map((r) => ({
+          receiptName: r.receiptName,
+          quantity: r.quantity,
+          unit: r.unit,
+          category: r.resolvedCategory,
+          receiptTotalPrice: r.receiptTotalPrice,
+        })),
+      });
+      continue;
     }
 
-    finalMissingFromList.push(extra);
+    // 2b. Busca determinística por soma de preços na mesma categoria ou com palavra em comum
+    if (listItem.price > 0) {
+      const sameGroupCandidates = remainingReceipt
+        .filter(
+          (r) =>
+            r.receiptTotalPrice > 0 &&
+            r.receiptTotalPrice < listItem.price &&
+            (r.resolvedCategory === listItem.category ||
+              hasSharedWord(r.receiptName, listItem.name)),
+        )
+        .map((r) => ({ idx: r._idx, price: r.receiptTotalPrice }));
+
+      if (sameGroupCandidates.length >= 2) {
+        const subsetIndices = findSubsetSumIndices(
+          sameGroupCandidates,
+          listItem.price,
+        );
+        if (subsetIndices && subsetIndices.length >= 2) {
+          const pickedLines = subsetIndices
+            .map((idx) => receiptPool[idx]!)
+            .filter(Boolean);
+          const combinedPrice = Number(
+            pickedLines
+              .reduce((sum, r) => sum + r.receiptTotalPrice, 0)
+              .toFixed(2),
+          );
+          usedListId.add(listItem.id);
+          pickedLines.forEach((r) => usedReceiptIdx.add(r._idx));
+          oneToManyMatches.push({
+            listItemId: listItem.id,
+            listName: listItem.name,
+            listPrice: listItem.price,
+            combinedReceiptPrice: combinedPrice,
+            receiptItems: pickedLines.map((r) => ({
+              receiptName: r.receiptName,
+              quantity: r.quantity,
+              unit: r.unit,
+              category: r.resolvedCategory,
+              receiptTotalPrice: r.receiptTotalPrice,
+            })),
+          });
+        }
+      }
+    }
   }
 
-  // 3. Calcular priceDifferences e matchedOkCount no TypeScript
-  const matchedItems = Array.from(matchedMap.values());
+  // =========================================================================
+  // PASSO 3 — Match 1-para-1 por Nome/Semântica (suggestedItemId do Gemini)
+  // =========================================================================
+  for (const r of receiptPool) {
+    if (usedReceiptIdx.has(r._idx) || !r.validSuggestedId) continue;
+    if (usedListId.has(r.validSuggestedId)) continue;
+
+    const listItem = listById.get(r.validSuggestedId);
+    if (!listItem) continue;
+
+    usedReceiptIdx.add(r._idx);
+    usedListId.add(listItem.id);
+    matchedItems.push({
+      itemId: listItem.id,
+      listName: listItem.name,
+      receiptName: r.receiptName,
+      receiptQuantity: r.quantity,
+      receiptUnit: r.unit,
+      listPrice: listItem.price,
+      receiptTotalPrice: r.receiptTotalPrice,
+    });
+  }
+
+  // =========================================================================
+  // PASSO 4 — Sobras e Cálculo Matemático de Divergências
+  // =========================================================================
   const priceDifferences: PriceDifference[] = [];
   let matchedOkCount = 0;
 
@@ -223,29 +376,57 @@ function buildDeterministicAuditResult(
     }
   }
 
-  // 4. Calcular missingFromReceipt no TypeScript
-  const missingFromReceipt: MissingFromReceiptItem[] = unmatchedListItems.map(
-    (item) => ({
-      itemId: item.id,
-      listName: item.name,
-      listPrice: item.price,
-    }),
-  );
+  for (const group of oneToManyMatches) {
+    const diff = Number((group.combinedReceiptPrice - group.listPrice).toFixed(2));
+    if (Math.abs(diff) > 0.05) {
+      priceDifferences.push({
+        itemId: group.listItemId,
+        listName: group.listName,
+        receiptName: `${group.receiptItems.length} itens na nota`,
+        listPrice: group.listPrice,
+        receiptPrice: group.combinedReceiptPrice,
+        difference: diff,
+      });
+    } else {
+      matchedOkCount += 1;
+    }
+  }
+
+  const missingFromList: MissingFromListItem[] = receiptPool
+    .filter((r) => !usedReceiptIdx.has(r._idx))
+    .map((r) => ({
+      receiptName: r.receiptName,
+      quantity: r.quantity,
+      unit: r.unit,
+      category: r.resolvedCategory,
+      receiptPrice: r.receiptTotalPrice,
+    }));
+
+  const missingFromReceipt: MissingFromReceiptItem[] = listItems
+    .filter((l) => !usedListId.has(l.id))
+    .map((l) => ({
+      itemId: l.id,
+      listName: l.name,
+      category: l.category,
+      quantity: l.quantity,
+      unit: l.unit,
+      listPrice: l.price,
+    }));
 
   return {
     receiptTotal: raw.receiptTotal,
     receiptDiscounts: Number(raw.receiptDiscounts.toFixed(2)),
     matchedItems,
+    oneToManyMatches,
     priceDifferences,
-    missingFromList: finalMissingFromList,
+    missingFromList,
     missingFromReceipt,
     matchedOkCount,
   };
 }
 
 /**
- * Envia 1 ou mais fotos comprimidas da nota fiscal + itens da compra para o Gemini 3.5 Flash-Lite.
- * A IA apenas lê, consolida linhas repetidas e faz o casamento semântico; o TypeScript faz toda a matemática.
+ * Auditoria por 1 ou mais fotos da nota fiscal usando gemini-3.5-flash-lite.
  */
 export async function auditReceiptWithGemini(params: {
   images: Array<{ base64: string; mimeType: 'image/jpeg' }>;
@@ -269,7 +450,7 @@ export async function auditReceiptWithGemini(params: {
   });
 
   const prompt = `Você é um leitor especialista em notas fiscais de supermercado no Brasil (NFC-e / cupom fiscal).
-Você recebeu ${params.images.length} foto(s) da MESMA nota fiscal (podem ser partes sequenciais com linhas repetidas na borda entre fotos).
+Você recebeu ${params.images.length} foto(s) da MESMA nota fiscal (evite duplicar linhas repetidas na borda entre fotos).
 
 Lista de itens registrados no app (JSON):
 ${JSON.stringify(params.items)}
@@ -277,37 +458,25 @@ ${JSON.stringify(params.items)}
 ${ABBREVIATIONS_GUIDE}
 
 REGRAS OBRIGATÓRIAS:
-1. Leia TODOS os itens da nota fiscal evitando duplicar linhas que apareçam na sobreposição entre duas fotos.
-2. AGRUPAMENTO OBRIGATÓRIO DE LINHAS REPETIDAS:
-   - Se o caixa bipou o mesmo produto em várias linhas separadas (ex: 3 linhas de "1x LEITE INTEGRAL R$ 5,50"), CONSOLIDE em um único item somando "receiptQuantity" (3) e "receiptTotalPrice" (16.50).
-   - NUNCA coloque unidades repetidas de um produto já casado em "missingFromList".
-3. CASAMENTO SEMÂNTICO + PREÇO:
-   - Use o guia de abreviações acima e ignore marcas/tamanhos.
-   - Se um item da nota tiver abreviação parcial e o mesmo preço (ou muito próximo) de um item da lista, É O MESMO ITEM — coloque em "matchedItems" com o "itemId" EXATO da lista.
-   - Coloque em "matchedItems" TODOS os itens da nota que correspondem a um item da lista (mesmo quando o preço for igual!).
-4. Extraia "receiptTotal" (valor líquido final pago na nota, já com descontos) e "receiptDiscounts" (soma total de descontos na nota, 0 se não houver).
-5. NÃO calcule diferenças de preço nem itens faltando — retorne APENAS "receiptTotal", "receiptDiscounts", "matchedItems" e "missingFromList".
+1. Extraia TODOS os itens da nota fiscal em "receiptItems" com nome limpo em português, quantidade, unidade, categoria e valor TOTAL pago no item ("receiptTotalPrice").
+2. CONSOLIDE linhas idênticas bipadas separadamente (ex: 3 linhas de "1x LEITE INTEGRAL R$ 5,50" viram 1 item com quantity: 3 e receiptTotalPrice: 16.50).
+3. Para cada item em "receiptItems", preencha "suggestedItemId" com o "id" EXATO do item correspondente da lista (ou null se não existir na lista):
+   - Use o guia de abreviações e o PREÇO como pista forte (ex: "REQ CREM TIROLEZ" R$ 11,98 -> "Requeijão" R$ 11,98).
+   - Se múltiplos sabores/variações da nota pertencem a UM único item genérico da lista (ex: 3 sabores de "Sabonete Palmolive" somando R$ 19,95 -> item "Sabonete" da lista), coloque o MESMO "suggestedItemId" nesses sabores.
+4. Extraia "receiptTotal" (valor líquido final pago na nota, já com descontos) e "receiptDiscounts" (soma de descontos na nota, 0 se não houver).
 
 Retorne ESTRITAMENTE JSON válido neste formato (sem markdown):
 {
-  "receiptTotal": 145.90,
-  "receiptDiscounts": 5.00,
-  "matchedItems": [
+  "receiptTotal": 311.71,
+  "receiptDiscounts": 0,
+  "receiptItems": [
     {
-      "itemId": "id-exato-da-lista",
-      "receiptName": "Nome limpo do produto na nota",
-      "receiptQuantity": 1,
-      "receiptUnit": "un",
-      "receiptTotalPrice": 11.98
-    }
-  ],
-  "missingFromList": [
-    {
-      "receiptName": "Biscoito Cream Cracker",
+      "receiptName": "Requeijão Cremoso Tirolez 200g",
       "quantity": 1,
-      "unit": "pct",
-      "category": "mercearia",
-      "receiptTotalPrice": 5.49
+      "unit": "un",
+      "category": "laticinios",
+      "receiptTotalPrice": 11.98,
+      "suggestedItemId": "id-exato-ou-null"
     }
   ]
 }`;
@@ -337,13 +506,12 @@ Retorne ESTRITAMENTE JSON válido neste formato (sem markdown):
     );
   }
 
-  const validated = GeminiRawAuditSchema.parse(parsedJson);
-  return buildDeterministicAuditResult(validated, params.items, params.favorites);
+  const validated = GeminiRawReceiptSchema.parse(parsedJson);
+  return reconcileReceiptDeterministically(validated, params.items, params.favorites);
 }
 
 /**
- * Simulação pronta para Modo Demo ou sem VITE_GEMINI_API_KEY:
- * 1 divergência de preço, 1 item extra na nota, 1 item faltando na nota e desconto informativo.
+ * Simulação pronta para Modo Demo / sem chave Gemini.
  */
 export function createDemoReceiptAudit(
   items: AuditTargetItem[],
@@ -353,39 +521,40 @@ export function createDemoReceiptAudit(
   const second = items[1];
   const rest = items.slice(2);
 
-  const matchedRaw: GeminiRawAudit['matchedItems'] = [];
+  const receiptItems: GeminiReceiptLine[] = [];
 
   if (first) {
-    matchedRaw.push({
-      itemId: first.id,
+    receiptItems.push({
       receiptName: `${first.name} (Cupom)`,
-      receiptQuantity: first.quantity,
-      receiptUnit: first.unit,
+      quantity: first.quantity,
+      unit: first.unit,
+      category: first.category,
       receiptTotalPrice: Number((first.price + 2.4).toFixed(2)),
+      suggestedItemId: first.id,
     });
   }
 
   for (const item of rest) {
-    matchedRaw.push({
-      itemId: item.id,
+    receiptItems.push({
       receiptName: item.name,
-      receiptQuantity: item.quantity,
-      receiptUnit: item.unit,
+      quantity: item.quantity,
+      unit: item.unit,
+      category: item.category,
       receiptTotalPrice: item.price,
+      suggestedItemId: item.id,
     });
   }
 
   const extraName = 'Chocolate Meio Amargo 90g';
   const extraCat = classifyItemCategory(extraName, favorites);
-  const missingRaw: GeminiRawAudit['missingFromList'] = [
-    {
-      receiptName: extraName,
-      quantity: 1,
-      unit: 'un',
-      category: extraCat === 'outros' ? 'mercearia' : extraCat,
-      receiptTotalPrice: 7.9,
-    },
-  ];
+  receiptItems.push({
+    receiptName: extraName,
+    quantity: 1,
+    unit: 'un',
+    category: extraCat === 'outros' ? 'mercearia' : extraCat,
+    receiptTotalPrice: 7.9,
+    suggestedItemId: null,
+  });
 
   const appTotal = items.reduce((sum, i) => sum + i.price, 0);
   const receiptTotal = Math.max(
@@ -395,12 +564,11 @@ export function createDemoReceiptAudit(
     ),
   );
 
-  return buildDeterministicAuditResult(
+  return reconcileReceiptDeterministically(
     {
       receiptTotal,
       receiptDiscounts: 0,
-      matchedItems: matchedRaw,
-      missingFromList: missingRaw,
+      receiptItems,
     },
     items,
     favorites,
@@ -472,8 +640,7 @@ export async function fetchNfceText(url: string): Promise<FetchNfceResult> {
 }
 
 /**
- * Audita o texto extraído da SEFAZ (NFC-e) usando gemini-3.5-flash-lite.
- * A IA apenas lê, consolida linhas repetidas e faz o casamento semântico; o TypeScript faz toda a matemática.
+ * Auditoria pelo texto da NFC-e (QR Code / SEFAZ) usando gemini-3.5-flash-lite.
  */
 export async function auditReceiptFromText(params: {
   rawText: string;
@@ -507,36 +674,25 @@ ${params.rawText.slice(0, 25000)}
 ${ABBREVIATIONS_GUIDE}
 
 REGRAS OBRIGATÓRIAS:
-1. AGRUPAMENTO OBRIGATÓRIO DE LINHAS REPETIDAS:
-   - Se o caixa bipou o mesmo produto em várias linhas separadas (ex: 3 linhas de "1x LEITE INTEGRAL R$ 5,50"), CONSOLIDE em um único item somando "receiptQuantity" (3) e "receiptTotalPrice" (16.50).
-   - NUNCA coloque unidades repetidas de um produto já casado em "missingFromList".
-2. CASAMENTO SEMÂNTICO + PREÇO:
-   - Use o guia de abreviações acima e ignore marcas/tamanhos (ex: "REQ CREM TIROLEZ 200G TRAD" R$ 11,98 = "Requeijão" R$ 11,98).
-   - Se um item da nota tiver abreviação parcial e o mesmo preço (ou muito próximo) de um item da lista, É O MESMO ITEM — coloque em "matchedItems" com o "itemId" EXATO da lista.
-   - Coloque em "matchedItems" TODOS os itens da NFC-e que correspondem a um item da lista (mesmo quando o preço bater exatamente!).
-3. Extraia "receiptTotal" (valor líquido final pago na nota, já com descontos) e "receiptDiscounts" (soma total de descontos na nota, 0 se não houver).
-4. NÃO calcule diferenças de preço nem itens faltando — retorne APENAS "receiptTotal", "receiptDiscounts", "matchedItems" e "missingFromList".
+1. Extraia TODOS os itens da NFC-e em "receiptItems" com nome limpo em português, quantidade, unidade, categoria e valor TOTAL pago no item ("receiptTotalPrice").
+2. CONSOLIDE linhas idênticas bipadas separadamente (ex: 3 linhas de "1x LEITE INTEGRAL R$ 5,50" viram 1 item com quantity: 3 e receiptTotalPrice: 16.50).
+3. Para cada item em "receiptItems", preencha "suggestedItemId" com o "id" EXATO do item correspondente da lista (ou null se não existir na lista):
+   - Use o guia de abreviações e o PREÇO como pista forte (ex: "REQ CREM TIROLEZ 200G TRAD" R$ 11,98 -> "Requeijão" R$ 11,98; "COXAO MOLE" R$ 31,67 -> "Bife" R$ 31,67).
+   - Se múltiplos sabores/variações da nota pertencem a UM único item genérico da lista (ex: 3 sabores de "Sabonete Palmolive" somando R$ 19,95 -> item "Sabonete" da lista), coloque o MESMO "suggestedItemId" nesses sabores.
+4. Extraia "receiptTotal" (valor líquido final pago na nota, já com descontos) e "receiptDiscounts" (soma de descontos na nota, 0 se não houver).
 
 Retorne ESTRITAMENTE JSON válido neste formato (sem markdown):
 {
-  "receiptTotal": 145.90,
-  "receiptDiscounts": 5.00,
-  "matchedItems": [
+  "receiptTotal": 311.71,
+  "receiptDiscounts": 0,
+  "receiptItems": [
     {
-      "itemId": "id-exato-da-lista",
-      "receiptName": "Nome limpo do produto na nota",
-      "receiptQuantity": 1,
-      "receiptUnit": "un",
-      "receiptTotalPrice": 11.98
-    }
-  ],
-  "missingFromList": [
-    {
-      "receiptName": "Biscoito Cream Cracker",
+      "receiptName": "Requeijão Cremoso Tirolez 200g",
       "quantity": 1,
-      "unit": "pct",
-      "category": "mercearia",
-      "receiptTotalPrice": 5.49
+      "unit": "un",
+      "category": "laticinios",
+      "receiptTotalPrice": 11.98,
+      "suggestedItemId": "id-exato-ou-null"
     }
   ]
 }`;
@@ -557,8 +713,8 @@ Retorne ESTRITAMENTE JSON válido neste formato (sem markdown):
     throw new Error('Não foi possível interpretar os itens da NFC-e.');
   }
 
-  const validated = GeminiRawAuditSchema.parse(parsedJson);
-  return buildDeterministicAuditResult(validated, params.items, params.favorites);
+  const validated = GeminiRawReceiptSchema.parse(parsedJson);
+  return reconcileReceiptDeterministically(validated, params.items, params.favorites);
 }
 
 export function createDemoQrNfceText(items: AuditTargetItem[]): string {

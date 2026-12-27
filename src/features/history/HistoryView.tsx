@@ -7,6 +7,7 @@ import type {
   AuditTargetItem,
   ReceiptAuditResult,
 } from '@/features/receipt-audit/services/receiptAuditService';
+import { useShoppingStore } from '@/features/shopping-list/shoppingStore';
 import { Button } from '@/shared/components/Button';
 import { getHouseholdRepository } from '@/shared/services/householdRepository';
 import {
@@ -140,8 +141,9 @@ export function HistoryView() {
     if (!auditingTrip) return;
     const repo = getHouseholdRepository(mode);
     const now = new Date().toISOString();
+    const tripIdToUse = auditingTrip.items[0]?.tripId ?? auditingTrip.tripKey;
 
-    // A nota fiscal sempre vale: sobrescreve preço e quantidade de TODOS os matchedItems
+    // 1. Match 1-para-1: atualiza quantidade, unidade e preço exatos da nota
     for (const matched of audit.matchedItems) {
       const entry = auditingTrip.items.find((i) => i.id === matched.itemId);
       if (!entry) continue;
@@ -155,53 +157,109 @@ export function HistoryView() {
         price: Number(matched.receiptTotalPrice.toFixed(2)),
         unitPrice: nextUnitPrice,
         quantity: nextQty,
+        unit: matched.receiptUnit,
       });
     }
 
-    if (audit.missingFromList.length > 0) {
-      const tripIdToUse =
-        auditingTrip.items[0]?.tripId ?? auditingTrip.tripKey;
-      const newEntries: PurchaseHistoryEntry[] = audit.missingFromList.map(
-        (extra, idx) => {
-          const normalized = normalizeText(extra.receiptName);
-          const qty = extra.quantity > 0 ? extra.quantity : 1;
-          const unitPrice = Number((extra.receiptPrice / qty).toFixed(4));
-          return {
-            id: `ph-audit-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-            tripId: tripIdToUse,
-            rawName: extra.receiptName.trim(),
-            canonicalName: normalized.split(' ')[0] || normalized,
-            category: extra.category,
-            quantity: qty,
-            unit: extra.unit,
-            unitPrice,
-            price: Number(extra.receiptPrice.toFixed(2)),
-            purchasedAt: auditingTrip.purchasedAt,
-            purchasedBy: userName,
-            addedBy: userName,
-            checkedBy: userName,
-          };
-        },
-      );
+    const idsToDelete: string[] = [];
+    const entriesToAdd: PurchaseHistoryEntry[] = [];
+    const favsToUpsert: FavoriteItem[] = [];
 
-      await repo.addPurchaseHistoryEntries(houseCode, newEntries);
+    // 2. Match 1-para-N: deleta o documento genérico antigo e adiciona os itens reais da nota no mesmo tripId
+    for (const group of audit.oneToManyMatches) {
+      const oldEntry = auditingTrip.items.find((i) => i.id === group.listItemId);
+      idsToDelete.push(group.listItemId);
+      group.receiptItems.forEach((ri, idx) => {
+        const normalized = normalizeText(ri.receiptName);
+        const qty = ri.quantity > 0 ? ri.quantity : 1;
+        const unitPrice = Number((ri.receiptTotalPrice / qty).toFixed(4));
+        entriesToAdd.push({
+          id: `ph-split-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          tripId: tripIdToUse,
+          rawName: ri.receiptName.trim(),
+          canonicalName: normalized.split(' ')[0] || normalized,
+          category: ri.category,
+          quantity: qty,
+          unit: ri.unit,
+          unitPrice,
+          price: Number(ri.receiptTotalPrice.toFixed(2)),
+          purchasedAt: auditingTrip.purchasedAt,
+          purchasedBy: oldEntry?.purchasedBy ?? userName,
+          addedBy: oldEntry?.addedBy ?? oldEntry?.purchasedBy ?? userName,
+          checkedBy: oldEntry?.checkedBy ?? oldEntry?.purchasedBy ?? userName,
+        });
+      });
+    }
 
-      // Salva também em favorites sem duplicar
-      for (const extra of audit.missingFromList) {
-        const normalized = normalizeText(extra.receiptName);
-        const qty = extra.quantity > 0 ? extra.quantity : 1;
-        const fav: FavoriteItem = {
-          id: `fav-${normalized.replace(/\s+/g, '-')}`,
-          name: extra.receiptName.trim(),
-          normalizedName: normalized,
-          category: extra.category,
-          defaultQuantity: qty,
-          unit: extra.unit,
-          lastPrice: Number((extra.receiptPrice / qty).toFixed(2)),
-          updatedAt: now,
-        };
-        await repo.upsertFavorite(houseCode, fav);
+    // 3. Itens extras da nota -> adiciona no purchaseHistory (mesmo tripId) + favorites
+    audit.missingFromList.forEach((extra, idx) => {
+      const normalized = normalizeText(extra.receiptName);
+      const qty = extra.quantity > 0 ? extra.quantity : 1;
+      const unitPrice = Number((extra.receiptPrice / qty).toFixed(4));
+      entriesToAdd.push({
+        id: `ph-audit-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        tripId: tripIdToUse,
+        rawName: extra.receiptName.trim(),
+        canonicalName: normalized.split(' ')[0] || normalized,
+        category: extra.category,
+        quantity: qty,
+        unit: extra.unit,
+        unitPrice,
+        price: Number(extra.receiptPrice.toFixed(2)),
+        purchasedAt: auditingTrip.purchasedAt,
+        purchasedBy: userName,
+        addedBy: userName,
+        checkedBy: userName,
+      });
+
+      favsToUpsert.push({
+        id: `fav-${normalized.replace(/\s+/g, '-')}`,
+        name: extra.receiptName.trim(),
+        normalizedName: normalized,
+        category: extra.category,
+        defaultQuantity: qty,
+        unit: extra.unit,
+        lastPrice: Number((extra.receiptPrice / qty).toFixed(2)),
+        updatedAt: now,
+      });
+    });
+
+    // 4. Itens fora da nota -> deleta do purchaseHistory e devolve como pendente em shoppingItems (sem duplicar)
+    const activeShoppingStore = useShoppingStore.getState();
+    const pendingNormalizedSet = new Set(
+      activeShoppingStore.items
+        .filter((i) => !i.checked)
+        .map((i) => i.normalizedName),
+    );
+
+    for (const missing of audit.missingFromReceipt) {
+      idsToDelete.push(missing.itemId);
+      const norm = normalizeText(missing.listName);
+      if (!pendingNormalizedSet.has(norm)) {
+        pendingNormalizedSet.add(norm);
+        await activeShoppingStore.addItem({
+          houseCode,
+          mode,
+          userName,
+          input: {
+            name: missing.listName,
+            category: missing.category,
+            quantity: missing.quantity > 0 ? missing.quantity : 1,
+            unit: missing.unit,
+            unitPrice: 0,
+          },
+        });
       }
+    }
+
+    if (idsToDelete.length > 0) {
+      await repo.removePurchaseHistoryEntries(houseCode, idsToDelete);
+    }
+    if (entriesToAdd.length > 0) {
+      await repo.addPurchaseHistoryEntries(houseCode, entriesToAdd);
+    }
+    for (const fav of favsToUpsert) {
+      await repo.upsertFavorite(houseCode, fav);
     }
   };
 

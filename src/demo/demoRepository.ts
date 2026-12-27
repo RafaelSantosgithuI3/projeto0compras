@@ -242,7 +242,12 @@ class DemoHouseholdStore {
   async updatePurchaseHistoryPrice(
     houseCode: string,
     entryId: string,
-    payload: { price: number; unitPrice: number; quantity?: number },
+    payload: {
+      price: number;
+      unitPrice: number;
+      quantity?: number;
+      unit?: PurchaseHistoryEntry['unit'];
+    },
   ): Promise<void> {
     const data = this.read(houseCode);
     data.purchaseHistory = data.purchaseHistory.map((e) =>
@@ -255,9 +260,21 @@ class DemoHouseholdStore {
               payload.quantity && payload.quantity > 0
                 ? payload.quantity
                 : e.quantity,
+            unit: payload.unit ?? e.unit,
           }
         : e,
     );
+    this.write(houseCode, data);
+  }
+
+  async removePurchaseHistoryEntries(
+    houseCode: string,
+    entryIds: string[],
+  ): Promise<void> {
+    if (entryIds.length === 0) return;
+    const idSet = new Set(entryIds);
+    const data = this.read(houseCode);
+    data.purchaseHistory = data.purchaseHistory.filter((e) => !idSet.has(e.id));
     this.write(houseCode, data);
   }
 

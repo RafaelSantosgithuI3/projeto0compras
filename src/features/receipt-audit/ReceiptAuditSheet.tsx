@@ -315,7 +315,10 @@ export function ReceiptAuditSheet({
 
   const hasChangesToApply = Boolean(
     result &&
-      (result.matchedItems.length > 0 || result.missingFromList.length > 0),
+      (result.priceDifferences.length > 0 ||
+        result.oneToManyMatches.length > 0 ||
+        result.missingFromList.length > 0 ||
+        result.missingFromReceipt.length > 0),
   );
 
   const totalDiff =
@@ -736,12 +739,47 @@ export function ReceiptAuditSheet({
             </section>
           ) : null}
 
+          {result.oneToManyMatches.length > 0 ? (
+            <section className="space-y-2">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#34d399] flex items-center gap-1.5">
+                <CheckCircle2 className="h-4 w-4 text-[#10b981]" />
+                Itens desmembrados na Nota ({result.oneToManyMatches.length})
+              </h3>
+              <div className="rounded-2xl bg-[#10b981]/10 border border-[#10b981]/35 divide-y divide-[#10b981]/20 overflow-hidden">
+                {result.oneToManyMatches.map((group) => (
+                  <div key={group.listItemId} className="p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-bold text-[#f5f5f5] truncate">
+                        {group.listName} → {group.receiptItems.length} itens reais
+                      </p>
+                      <span className="text-xs font-extrabold text-[#34d399] shrink-0">
+                        {formatCurrency(group.combinedReceiptPrice)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#b0b0b0] leading-snug">
+                      {group.receiptItems
+                        .map(
+                          (ri) =>
+                            `${ri.receiptName} (${formatCurrency(ri.receiptTotalPrice)})`,
+                        )
+                        .join(' • ')}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
           {result.missingFromReceipt.length > 0 ? (
             <section className="space-y-2">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#f87171] flex items-center gap-1.5">
                 <AlertTriangle className="h-4 w-4 text-[#ef4444]" />
                 Na Lista, mas fora da Nota ({result.missingFromReceipt.length})
               </h3>
+              <p className="text-[11px] text-[#fca5a5] leading-snug">
+                Ao aplicar, estes itens serão removidos desta compra e devolvidos para a
+                Lista de Compras.
+              </p>
               <div className="rounded-2xl bg-[#ef4444]/10 border border-[#ef4444]/40 divide-y divide-[#ef4444]/25 overflow-hidden">
                 {result.missingFromReceipt.map((missing) => (
                   <div
@@ -752,9 +790,8 @@ export function ReceiptAuditSheet({
                       <p className="text-sm font-bold text-[#f5f5f5] truncate">
                         {missing.listName}
                       </p>
-                      <p className="text-[11px] text-[#fca5a5] mt-0.5">
-                        Verifique se ficou no carrinho sem passar ou se foi marcado por
-                        engano
+                      <p className="text-[11px] text-[#b0b0b0] mt-0.5">
+                        {String(missing.quantity).replace('.', ',')} {missing.unit}
                       </p>
                     </div>
                     <span className="text-xs font-semibold text-[#b0b0b0] shrink-0">
@@ -769,6 +806,7 @@ export function ReceiptAuditSheet({
           ) : null}
 
           {result.priceDifferences.length === 0 &&
+          result.oneToManyMatches.length === 0 &&
           result.missingFromList.length === 0 &&
           result.missingFromReceipt.length === 0 ? (
             <div className="rounded-2xl bg-[#10b981]/15 border border-[#10b981]/40 p-4 text-center">
@@ -791,7 +829,7 @@ export function ReceiptAuditSheet({
                 onClick={() => void handleApply()}
               >
                 <CheckCircle2 className="h-5 w-5" />
-                Aplicar valores e itens da Nota
+                Aplicar Nota Fiscal
               </Button>
             ) : null}
 

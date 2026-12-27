@@ -93,7 +93,16 @@ export interface HouseholdRepository {
   updatePurchaseHistoryPrice: (
     houseCode: string,
     entryId: string,
-    payload: { price: number; unitPrice: number; quantity?: number },
+    payload: {
+      price: number;
+      unitPrice: number;
+      quantity?: number;
+      unit?: PurchaseHistoryEntry['unit'];
+    },
+  ) => Promise<void>;
+  removePurchaseHistoryEntries: (
+    houseCode: string,
+    entryIds: string[],
   ) => Promise<void>;
   upsertForecasts: (
     houseCode: string,
@@ -324,17 +333,38 @@ const firestoreRepository: HouseholdRepository = {
     if (!db) {
       return demoRepository.updatePurchaseHistoryPrice(houseCode, entryId, payload);
     }
-    const updatePayload: { price: number; unitPrice: number; quantity?: number } = {
+    const updatePayload: {
+      price: number;
+      unitPrice: number;
+      quantity?: number;
+      unit?: PurchaseHistoryEntry['unit'];
+    } = {
       price: payload.price,
       unitPrice: payload.unitPrice,
     };
     if (typeof payload.quantity === 'number' && payload.quantity > 0) {
       updatePayload.quantity = payload.quantity;
     }
+    if (payload.unit) {
+      updatePayload.unit = payload.unit;
+    }
     await updateDoc(
       doc(db, 'households', houseCode, 'purchaseHistory', entryId),
       updatePayload,
     );
+  },
+
+  async removePurchaseHistoryEntries(houseCode, entryIds) {
+    if (entryIds.length === 0) return;
+    const db = getFirestoreDb();
+    if (!db) {
+      return demoRepository.removePurchaseHistoryEntries(houseCode, entryIds);
+    }
+    const batch = writeBatch(db);
+    for (const id of entryIds) {
+      batch.delete(doc(db, 'households', houseCode, 'purchaseHistory', id));
+    }
+    await batch.commit();
   },
 
   async upsertForecasts(houseCode, forecasts) {
