@@ -139,7 +139,7 @@ async function askGeminiNormalizationAndForecast(params: {
   try {
     const genAI = new GoogleGenerativeAI(env.VITE_GEMINI_API_KEY);
     const model = genAI.getGenerativeModel({
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       generationConfig: {
         responseMimeType: 'application/json',
         temperature: 0.2,
@@ -215,7 +215,7 @@ Histórico recente: ${JSON.stringify(compactHistory)}`;
 
 /**
  * Executa todo o pipeline após "Finalizar Compra":
- * 1. Normaliza itens (via Gemini 2.5 Flash ou fallback local)
+ * 1. Normaliza itens (via Gemini 3.5 Flash-Lite ou fallback local)
  * 2. Salva no purchaseHistory
  * 3. Recalcula itemForecasts para itens com 2+ compras em datas distintas
  * 4. Se Agendamento Automático estiver ativo, cria/atualiza evento no Google Calendar

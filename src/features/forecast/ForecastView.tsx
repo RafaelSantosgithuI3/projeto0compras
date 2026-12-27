@@ -111,7 +111,7 @@ export function ForecastView() {
           variant={isGeminiConfigured ? 'emerald' : 'slate'}
           icon={<Sparkles className="h-3 w-3" />}
         >
-          {isGeminiConfigured ? 'Gemini 2.5' : 'Motor Local'}
+          {isGeminiConfigured ? 'Gemini 3.5' : 'Motor Local'}
         </StatusBadge>
       </div>
 

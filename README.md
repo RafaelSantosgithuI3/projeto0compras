@@ -1,6 +1,6 @@
 # 🛒 Mercado a Dois — Lista de Compras Inteligente (PWA / Offline-First)
 
-Aplicativo **Web Mobile-First (PWA)** construído com **React 19 + TypeScript (strict) + Vite + Tailwind CSS**, focado no uso de um casal no supermercado via Android, com sincronização em tempo real, previsão de consumo via **Google Gemini 2.5 Flash** e integração com **Google Calendar + `.ics` universal (Calendário Samsung)**.
+Aplicativo **Web Mobile-First (PWA)** construído com **React 19 + TypeScript (strict) + Vite + Tailwind CSS**, focado no uso de um casal no supermercado via Android, com sincronização em tempo real, previsão de consumo via **Google Gemini 3.5 Flash-Lite** e integração com **Google Calendar + `.ics` universal (Calendário Samsung)**.
 
 ---
 
@@ -15,7 +15,7 @@ Aplicativo **Web Mobile-First (PWA)** construído com **React 19 + TypeScript (s
 - **Catálogo de Favoritos (`src/features/favorites`)**: Itens recorrentes do casal com adição em 1 toque.
 - **Previsão de Consumo & IA (`src/features/forecast`)**:
   - Motor estatístico determinístico que calcula ciclos médios de recompra, atraso e urgência.
-  - Integração com **Google Gemini (`gemini-2.5-flash`)** validada com **Zod**, com fallback heurístico local caso não haja chave configurada.
+  - Integração com **Google Gemini (`gemini-3.5-flash-lite`)** validada com **Zod**, com fallback heurístico local caso não haja chave configurada.
 - **Agenda de Compras (`src/features/calendar`)**:
   - **Google Calendar OAuth2** (Google Identity Services client-side) com seletor de calendário priorizando agendas **"Família"**.
   - **Gerador nativo `.ics` (RFC 5545)** com lembrete de 30 minutos — funciona 100% offline no Calendário da Samsung, Apple Calendar e Google Calendar.

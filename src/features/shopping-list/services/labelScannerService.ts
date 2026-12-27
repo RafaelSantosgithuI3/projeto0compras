@@ -25,7 +25,7 @@ export const labelScanResultSchema = z.object({
 export type LabelScanResult = z.infer<typeof labelScanResultSchema>;
 
 /**
- * Envia foto comprimida da etiqueta + lista de itens pendentes para o Gemini 2.5 Flash
+ * Envia foto comprimida da etiqueta + lista de itens pendentes para o Gemini 3.5 Flash-Lite
  * e retorna resultado estruturado e validado com Zod.
  */
 export async function scanSupermarketLabel(params: {
@@ -40,7 +40,7 @@ export async function scanSupermarketLabel(params: {
 
   const genAI = new GoogleGenerativeAI(env.VITE_GEMINI_API_KEY);
   const model = genAI.getGenerativeModel({
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     generationConfig: {
       responseMimeType: 'application/json',
       temperature: 0.1,

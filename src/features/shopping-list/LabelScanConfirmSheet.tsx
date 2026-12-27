@@ -134,7 +134,7 @@ export function LabelScanConfirmSheet({
           {onTriggerRealCamera ? (
             <Button variant="secondary" fullWidth onClick={onTriggerRealCamera}>
               <Camera className="h-4 w-4 text-[#10b981]" />
-              Usar Câmera Real (Gemini 2.5)
+              Usar Câmera Real (Gemini 3.5)
             </Button>
           ) : null}
         </div>
