@@ -178,6 +178,26 @@ class DemoHouseholdStore {
     this.write(houseCode, data);
   }
 
+  async updateScannedShoppingItem(
+    houseCode: string,
+    itemId: string,
+    payload: {
+      quantity: number;
+      unit: ShoppingItem['unit'];
+      unitPrice: number;
+      checked: boolean;
+      checkedBy: string;
+      checkedAt: string;
+      updatedAt: string;
+    },
+  ): Promise<void> {
+    const data = this.read(houseCode);
+    data.shoppingItems = data.shoppingItems.map((i) =>
+      i.id === itemId ? { ...i, ...payload } : i,
+    );
+    this.write(houseCode, data);
+  }
+
   async deleteShoppingItem(houseCode: string, itemId: string): Promise<void> {
     const data = this.read(houseCode);
     data.shoppingItems = data.shoppingItems.filter((i) => i.id !== itemId);

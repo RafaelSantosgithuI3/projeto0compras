@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  Camera,
   Check,
   ChevronDown,
   ChevronUp,
+  Loader2,
   Pencil,
   Plus,
   ShoppingBag,
@@ -10,6 +12,7 @@ import {
   Trash2,
   CheckCircle2,
 } from 'lucide-react';
+import { isGeminiConfigured } from '@/config/env';
 import { useSessionStore } from '@/features/auth/sessionStore';
 import { useFavoritesStore } from '@/features/favorites/favoritesStore';
 import { Button } from '@/shared/components/Button';
@@ -28,9 +31,16 @@ import {
 } from '@/shared/utils/classifyCategory';
 import { cn } from '@/shared/utils/cn';
 import { formatCurrency } from '@/shared/utils/formatCurrency';
+import { compressImageToBase64 } from '@/shared/utils/imageCompress';
 import { EditItemSheet } from './EditItemSheet';
 import { FinishPurchaseModal } from './FinishPurchaseModal';
+import { LabelScanConfirmSheet } from './LabelScanConfirmSheet';
 import { PriceInputSheet } from './PriceInputSheet';
+import {
+  createDemoScanSimulation,
+  scanSupermarketLabel,
+  type LabelScanResult,
+} from './services/labelScannerService';
 import { useShoppingStore } from './shoppingStore';
 
 function getInitial(name?: string | null): string {
@@ -55,6 +65,8 @@ export function ShoppingListView() {
     addItem,
     updateItemPrice,
     updateItemDetails,
+    confirmScannedMatch,
+    addScannedItemToCart,
     toggleCheck,
     deleteItem,
     finishPurchase,
@@ -87,11 +99,15 @@ export function ShoppingListView() {
     setUnit(getDefaultUnitForCategory(category));
   }, [category, isUnitManual]);
 
-  // Sheets / Modais
+  // Sheets / Modais / Scanner de Etiquetas
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const [priceTargetId, setPriceTargetId] = useState<string | null>(null);
   const [priceOpenedFromCheck, setPriceOpenedFromCheck] = useState(false);
   const [editTargetId, setEditTargetId] = useState<string | null>(null);
   const [finishModalOpen, setFinishModalOpen] = useState(false);
+  const [isScanningLabel, setIsScanningLabel] = useState(false);
+  const [scanSheetOpen, setScanSheetOpen] = useState(false);
+  const [scanResult, setScanResult] = useState<LabelScanResult | null>(null);
 
   const priceTarget = useMemo(
     () => (priceTargetId ? (items.find((i) => i.id === priceTargetId) ?? null) : null),
@@ -100,6 +116,13 @@ export function ShoppingListView() {
   const editTarget = useMemo(
     () => (editTargetId ? (items.find((i) => i.id === editTargetId) ?? null) : null),
     [items, editTargetId],
+  );
+  const scannedMatchedItem = useMemo(
+    () =>
+      scanResult?.matchedItemId
+        ? (items.find((i) => i.id === scanResult.matchedItemId) ?? null)
+        : null,
+    [items, scanResult],
   );
 
   const pendingItems = useMemo(() => items.filter((i) => !i.checked), [items]);
@@ -161,6 +184,62 @@ export function ShoppingListView() {
         : `"${res.item.name}" adicionado em ${CATEGORIES[finalCategory].label}`,
       'success',
     );
+  };
+
+  const handleCameraButtonClick = () => {
+    if (mode === 'demo' || !isGeminiConfigured) {
+      setScanResult(null);
+      setScanSheetOpen(true);
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      showToast(
+        'Sem sinal para ler etiqueta. Adicione ou marque manualmente.',
+        'error',
+      );
+      return;
+    }
+
+    cameraInputRef.current?.click();
+  };
+
+  const handleCameraFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Reseta o input para permitir fotografar novamente em seguida
+    e.target.value = '';
+    if (!file) return;
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      showToast(
+        'Sem sinal para ler etiqueta. Adicione ou marque manualmente.',
+        'error',
+      );
+      return;
+    }
+
+    setIsScanningLabel(true);
+    try {
+      const compressed = await compressImageToBase64(file, 1024, 0.78);
+      const result = await scanSupermarketLabel({
+        base64: compressed.base64,
+        mimeType: compressed.mimeType,
+        pendingItems,
+        favorites,
+      });
+      setScanResult(result);
+      setScanSheetOpen(true);
+    } catch (err) {
+      console.error('[LabelScanner] Erro ao ler etiqueta:', err);
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível ler a etiqueta. Tente aproximar a câmera.',
+        'error',
+      );
+    } finally {
+      setIsScanningLabel(false);
+    }
   };
 
   const handleFinishPurchase = async () => {
@@ -494,13 +573,38 @@ export function ShoppingListView() {
           ) : null}
 
           <form onSubmit={handleQuickAdd} className="flex items-center gap-1.5">
+            {/* Input oculto de câmera nativa Android */}
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={(e) => void handleCameraFileChange(e)}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              onClick={handleCameraButtonClick}
+              disabled={isScanningLabel}
+              title="Escanear etiqueta de gôndola ou balança"
+              aria-label="Escanear etiqueta com câmera"
+              className="h-12 w-12 rounded-xl bg-[#3c3c3c] border border-[#4a4a4a] hover:border-[#10b981] text-[#10b981] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-60 transition-colors"
+            >
+              {isScanningLabel ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : (
+                <Camera className="h-5 w-5" />
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => setShowCategoryPicker((v) => !v)}
               title={`Categoria: ${CATEGORIES[category].label}${isCategoryManual ? '' : ' (auto)'}`}
               aria-label={`Categoria: ${CATEGORIES[category].label}`}
               className={cn(
-                'h-12 w-12 rounded-xl border text-lg flex items-center justify-center shrink-0 cursor-pointer transition-colors',
+                'h-12 w-11 rounded-xl border text-lg flex items-center justify-center shrink-0 cursor-pointer transition-colors',
                 itemName.trim() || isCategoryManual
                   ? 'bg-[#3c3c3c] border-[#10b981]/50'
                   : 'bg-[#3c3c3c] border-[#4a4a4a]',
@@ -516,7 +620,7 @@ export function ShoppingListView() {
               placeholder="Adicionar item..."
               value={itemName}
               onChange={(e) => setItemName(e.target.value)}
-              className="flex-1 min-w-0 h-12 px-3 rounded-xl bg-[#212121] border border-[#4a4a4a] text-sm font-medium text-[#f5f5f5] placeholder:text-[#b0b0b0] focus:border-[#10b981] outline-none"
+              className="flex-1 min-w-0 h-12 px-2.5 rounded-xl bg-[#212121] border border-[#4a4a4a] text-sm font-medium text-[#f5f5f5] placeholder:text-[#b0b0b0] focus:border-[#10b981] outline-none"
             />
 
             <input
@@ -529,7 +633,7 @@ export function ShoppingListView() {
                 setQtyText(sanitized);
               }}
               aria-label="Quantidade"
-              className="w-12 h-12 px-1.5 rounded-xl bg-[#212121] border border-[#4a4a4a] text-xs font-bold text-center text-[#f5f5f5] placeholder:text-[#7c7c7c] focus:border-[#10b981] outline-none shrink-0"
+              className="w-11 h-12 px-1 rounded-xl bg-[#212121] border border-[#4a4a4a] text-xs font-bold text-center text-[#f5f5f5] placeholder:text-[#7c7c7c] focus:border-[#10b981] outline-none shrink-0"
             />
 
             <select
@@ -539,7 +643,7 @@ export function ShoppingListView() {
                 setIsUnitManual(true);
               }}
               aria-label="Unidade"
-              className="w-[54px] h-12 px-1 rounded-xl bg-[#212121] border border-[#4a4a4a] text-xs font-bold text-center text-[#10b981] focus:border-[#10b981] outline-none shrink-0 cursor-pointer"
+              className="w-[50px] h-12 px-0.5 rounded-xl bg-[#212121] border border-[#4a4a4a] text-xs font-bold text-center text-[#10b981] focus:border-[#10b981] outline-none shrink-0 cursor-pointer"
             >
               {UNIT_LIST.map((u) => (
                 <option key={u} value={u} className="bg-[#212121] text-[#f5f5f5]">
@@ -591,6 +695,61 @@ export function ShoppingListView() {
             ...values,
           });
           showToast(`"${values.name}" atualizado!`, 'success');
+        }}
+      />
+
+      {/* BottomSheet de Confirmação do Scanner de Etiquetas */}
+      <LabelScanConfirmSheet
+        open={scanSheetOpen}
+        scanResult={scanResult}
+        matchedItem={scannedMatchedItem}
+        showDemoPicker={mode === 'demo' || !isGeminiConfigured}
+        onSelectDemoExample={(kind) => {
+          const simulated = createDemoScanSimulation(kind, pendingItems, favorites);
+          setScanResult(simulated);
+        }}
+        onTriggerRealCamera={
+          isGeminiConfigured
+            ? () => {
+                setScanSheetOpen(false);
+                cameraInputRef.current?.click();
+              }
+            : undefined
+        }
+        onClose={() => {
+          setScanSheetOpen(false);
+          setScanResult(null);
+        }}
+        onConfirmMatch={async ({ itemId, quantity, unit: u, unitPrice }) => {
+          await confirmScannedMatch({
+            houseCode,
+            mode,
+            itemId,
+            quantity,
+            unit: u,
+            unitPrice,
+            userName,
+          });
+          showToast('Item atualizado e colocado no carrinho!', 'success');
+        }}
+        onConfirmNewItem={async ({
+          name: n,
+          category: c,
+          quantity,
+          unit: u,
+          unitPrice,
+        }) => {
+          await addScannedItemToCart({
+            houseCode,
+            mode,
+            userName,
+            name: n,
+            category: c,
+            quantity,
+            unit: u,
+            unitPrice,
+          });
+          showToast(`"${n}" adicionado direto no carrinho!`, 'success');
         }}
       />
 

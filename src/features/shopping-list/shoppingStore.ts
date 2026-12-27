@@ -47,6 +47,25 @@ interface ShoppingState {
     unit: UnitType;
     category: CategoryId;
   }) => Promise<void>;
+  confirmScannedMatch: (params: {
+    houseCode: string;
+    mode: StorageMode;
+    itemId: string;
+    quantity: number;
+    unit: UnitType;
+    unitPrice: number;
+    userName: string;
+  }) => Promise<void>;
+  addScannedItemToCart: (params: {
+    houseCode: string;
+    mode: StorageMode;
+    userName: string;
+    name: string;
+    category: CategoryId;
+    quantity: number;
+    unit: UnitType;
+    unitPrice: number;
+  }) => Promise<ShoppingItem>;
   toggleCheck: (params: {
     houseCode: string;
     mode: StorageMode;
@@ -186,6 +205,96 @@ export const useShoppingStore = create<ShoppingState>((set, get) => ({
     } catch (err) {
       console.error('[Firestore] Erro ao editar item:', err);
     }
+  },
+
+  confirmScannedMatch: async ({
+    houseCode,
+    mode,
+    itemId,
+    quantity,
+    unit,
+    unitPrice,
+    userName,
+  }) => {
+    const now = new Date().toISOString();
+    const payload = {
+      quantity: quantity > 0 ? quantity : 1,
+      unit,
+      unitPrice: Math.max(0, unitPrice),
+      checked: true,
+      checkedBy: userName,
+      checkedAt: now,
+      updatedAt: now,
+    };
+
+    // Atualização otimista imediata
+    set({
+      items: get().items.map((i) =>
+        i.id === itemId ? { ...i, ...payload } : i,
+      ),
+    });
+
+    const repo = getHouseholdRepository(mode);
+    try {
+      await repo.updateScannedShoppingItem(houseCode, itemId, payload);
+    } catch (err) {
+      console.error('[Firestore] Erro ao confirmar item escaneado:', err);
+    }
+  },
+
+  addScannedItemToCart: async ({
+    houseCode,
+    mode,
+    userName,
+    name,
+    category,
+    quantity,
+    unit,
+    unitPrice,
+  }) => {
+    const repo = getHouseholdRepository(mode);
+    const trimmed = name.trim();
+    const normalized = normalizeText(trimmed);
+    const now = new Date().toISOString();
+
+    const newItem: ShoppingItem = {
+      id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmed,
+      normalizedName: normalized,
+      category,
+      quantity: quantity > 0 ? quantity : 1,
+      unit,
+      unitPrice: Math.max(0, unitPrice),
+      checked: true,
+      addedBy: userName,
+      checkedBy: userName,
+      checkedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    // Atualização otimista imediata
+    set({ items: [newItem, ...get().items] });
+    repo.upsertShoppingItem(houseCode, newItem).catch((err) => {
+      console.error('[Firestore] Erro ao adicionar item escaneado:', err);
+    });
+
+    // Salva nos Favoritos sem duplicar
+    const fav: FavoriteItem = {
+      id: `fav-${normalized.replace(/\s+/g, '-')}`,
+      name: newItem.name,
+      normalizedName: normalized,
+      category: newItem.category,
+      defaultQuantity: newItem.quantity,
+      unit: newItem.unit,
+      lastPrice: newItem.unitPrice,
+      updatedAt: now,
+    };
+    repo.upsertFavorite(houseCode, fav).catch((err) => {
+      console.error('[Firestore] Erro ao salvar favorito do scanner:', err);
+    });
+
+    return newItem;
   },
 
   toggleCheck: async ({ houseCode, mode, item, userName }) => {
