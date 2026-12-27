@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Check,
   ChevronDown,
@@ -10,6 +10,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { useSessionStore } from '@/features/auth/sessionStore';
+import { useFavoritesStore } from '@/features/favorites/favoritesStore';
 import { Button } from '@/shared/components/Button';
 import { useToastStore } from '@/shared/components/Toast';
 import {
@@ -20,70 +21,30 @@ import {
   type ShoppingItem,
   type UnitType,
 } from '@/shared/types/domain';
+import {
+  classifyItemCategory,
+  getDefaultUnitForCategory,
+} from '@/shared/utils/classifyCategory';
 import { cn } from '@/shared/utils/cn';
 import { formatCurrency } from '@/shared/utils/formatCurrency';
-import { normalizeText } from '@/shared/utils/normalizeText';
 import { FinishPurchaseModal } from './FinishPurchaseModal';
 import { PriceInputSheet } from './PriceInputSheet';
 import { useShoppingStore } from './shoppingStore';
-
-function guessCategoryFromName(name: string): CategoryId {
-  const n = normalizeText(name);
-  if (/banana|maca|tomate|cebola|alho|batata|alface|fruta|legume|limao|laranja|mamao/.test(n))
-    return 'hortifruti';
-  if (/frango|carne|patinho|acem|bife|peixe|linguica|bacon|presunto|peito/.test(n))
-    return 'acougue';
-  if (/leite|queijo|iogurte|manteiga|requeijao|creme de leite|mussarela/.test(n))
-    return 'laticinios';
-  if (/agua|suco|refrigerante|cerveja|vinho|energetico/.test(n)) return 'bebidas';
-  if (/detergente|sabao|amaciante|agua sanitaria|desinfetante|esponja|alcool/.test(n))
-    return 'limpeza';
-  if (/papel higienico|shampoo|sabonete|pasta de dente|desodorante|fio dental/.test(n))
-    return 'higiene';
-  return 'mercearia';
-}
 
 function getInitial(name?: string): string {
   return name?.trim().charAt(0).toUpperCase() || '?';
 }
 
-/**
- * Extrai quantidade/unidade opcional de strings como "2 un", "1.5 kg", "500 g", "3".
- */
-function parseQtyUnit(raw: string): { quantity: number; unit: UnitType } {
-  const cleaned = raw.trim().toLowerCase().replace(',', '.');
-  if (!cleaned) return { quantity: 1, unit: 'un' };
-
-  const match = cleaned.match(/^(\d+(?:\.\d+)?)\s*([a-z]+)?$/i);
-  if (!match) return { quantity: 1, unit: 'un' };
-
-  const qty = Number.parseFloat(match[1] ?? '1');
-  const rawUnit = match[2] ?? 'un';
-  const unitMap: Record<string, UnitType> = {
-    un: 'un',
-    u: 'un',
-    kg: 'kg',
-    g: 'g',
-    l: 'L',
-    lt: 'L',
-    ml: 'ml',
-    pct: 'pct',
-    cx: 'cx',
-    dz: 'dz',
-  };
-
-  const resolvedUnit =
-    unitMap[rawUnit] ??
-    (UNIT_LIST.includes(rawUnit as UnitType) ? (rawUnit as UnitType) : 'un');
-
-  return {
-    quantity: Number.isFinite(qty) && qty > 0 ? qty : 1,
-    unit: resolvedUnit,
-  };
+function parseDecimalQuantity(raw: string): number {
+  const cleaned = raw.trim().replace(',', '.');
+  if (!cleaned) return 1;
+  const parsed = Number.parseFloat(cleaned);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
 }
 
 export function ShoppingListView() {
   const { userName, houseCode, mode } = useSessionStore();
+  const favorites = useFavoritesStore((s) => s.favorites);
   const showToast = useToastStore((s) => s.showToast);
 
   const {
@@ -105,8 +66,23 @@ export function ShoppingListView() {
   // Barra de adição rápida na parte inferior (polegar)
   const [itemName, setItemName] = useState('');
   const [qtyText, setQtyText] = useState('');
-  const [selectedCat, setSelectedCat] = useState<CategoryId | 'auto'>('auto');
+  const [category, setCategory] = useState<CategoryId>('outros');
+  const [isCategoryManual, setIsCategoryManual] = useState(false);
+  const [unit, setUnit] = useState<UnitType>('un');
+  const [isUnitManual, setIsUnitManual] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
+
+  // Atualiza categoria sugerida enquanto o usuário digita (se não escolhida manualmente)
+  useEffect(() => {
+    if (isCategoryManual) return;
+    setCategory(classifyItemCategory(itemName, favorites));
+  }, [itemName, favorites, isCategoryManual]);
+
+  // Atualiza unidade padrão automaticamente para 'kg' em Açougue e 'un' nas demais (se não editada manualmente)
+  useEffect(() => {
+    if (isUnitManual) return;
+    setUnit(getDefaultUnitForCategory(category));
+  }, [category, isUnitManual]);
 
   // Sheets / Modais
   const [priceTarget, setPriceTarget] = useState<ShoppingItem | null>(null);
@@ -136,9 +112,13 @@ export function ShoppingListView() {
     const trimmed = itemName.trim();
     if (!trimmed) return;
 
-    const category =
-      selectedCat === 'auto' ? guessCategoryFromName(trimmed) : selectedCat;
-    const { quantity, unit } = parseQtyUnit(qtyText);
+    const finalCategory = isCategoryManual
+      ? category
+      : classifyItemCategory(trimmed, favorites);
+    const finalUnit = isUnitManual
+      ? unit
+      : getDefaultUnitForCategory(finalCategory);
+    const quantity = parseDecimalQuantity(qtyText);
 
     const res = await addItem({
       houseCode,
@@ -146,21 +126,25 @@ export function ShoppingListView() {
       userName,
       input: {
         name: trimmed,
-        category,
+        category: finalCategory,
         quantity,
-        unit,
+        unit: finalUnit,
         unitPrice: 0,
       },
     });
 
     setItemName('');
     setQtyText('');
+    setIsCategoryManual(false);
+    setIsUnitManual(false);
+    setCategory('outros');
+    setUnit('un');
     setShowCategoryPicker(false);
 
     showToast(
       res.merged
         ? `"${res.item.name}" atualizado para ${res.item.quantity} ${res.item.unit}`
-        : `"${res.item.name}" adicionado em ${CATEGORIES[category].label}`,
+        : `"${res.item.name}" adicionado em ${CATEGORIES[finalCategory].label}`,
       'success',
     );
   };
@@ -423,10 +407,13 @@ export function ShoppingListView() {
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
               <button
                 type="button"
-                onClick={() => setSelectedCat('auto')}
+                onClick={() => {
+                  setIsCategoryManual(false);
+                  setCategory(classifyItemCategory(itemName, favorites));
+                }}
                 className={cn(
                   'px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap cursor-pointer',
-                  selectedCat === 'auto'
+                  !isCategoryManual
                     ? 'bg-[#10b981] text-[#111815] border-[#10b981]'
                     : 'bg-[#3c3c3c] text-[#f5f5f5] border-[#4a4a4a]',
                 )}
@@ -435,12 +422,15 @@ export function ShoppingListView() {
               </button>
               {CATEGORY_LIST.map((catId) => {
                 const meta = CATEGORIES[catId];
-                const active = selectedCat === catId;
+                const active = isCategoryManual && category === catId;
                 return (
                   <button
                     key={catId}
                     type="button"
-                    onClick={() => setSelectedCat(catId)}
+                    onClick={() => {
+                      setCategory(catId);
+                      setIsCategoryManual(true);
+                    }}
                     className={cn(
                       'inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap cursor-pointer',
                       active
@@ -456,14 +446,22 @@ export function ShoppingListView() {
             </div>
           ) : null}
 
-          <form onSubmit={handleQuickAdd} className="flex items-center gap-2">
+          <form onSubmit={handleQuickAdd} className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setShowCategoryPicker((v) => !v)}
-              title="Escolher categoria"
-              className="h-12 w-12 rounded-xl bg-[#3c3c3c] border border-[#4a4a4a] text-lg flex items-center justify-center shrink-0 cursor-pointer"
+              title={`Categoria: ${CATEGORIES[category].label}${isCategoryManual ? '' : ' (auto)'}`}
+              aria-label={`Categoria: ${CATEGORIES[category].label}`}
+              className={cn(
+                'h-12 w-12 rounded-xl border text-lg flex items-center justify-center shrink-0 cursor-pointer transition-colors',
+                itemName.trim() || isCategoryManual
+                  ? 'bg-[#3c3c3c] border-[#10b981]/50'
+                  : 'bg-[#3c3c3c] border-[#4a4a4a]',
+              )}
             >
-              {selectedCat === 'auto' ? '🏷️' : CATEGORIES[selectedCat].emoji}
+              {itemName.trim() || isCategoryManual
+                ? CATEGORIES[category].emoji
+                : '🏷️'}
             </button>
 
             <input
@@ -471,17 +469,37 @@ export function ShoppingListView() {
               placeholder="Adicionar item..."
               value={itemName}
               onChange={(e) => setItemName(e.target.value)}
-              className="flex-1 min-w-0 h-12 px-3.5 rounded-xl bg-[#212121] border border-[#4a4a4a] text-sm font-medium text-[#f5f5f5] placeholder:text-[#b0b0b0] focus:border-[#10b981] outline-none"
+              className="flex-1 min-w-0 h-12 px-3 rounded-xl bg-[#212121] border border-[#4a4a4a] text-sm font-medium text-[#f5f5f5] placeholder:text-[#b0b0b0] focus:border-[#10b981] outline-none"
             />
 
             <input
               type="text"
-              placeholder="2 un"
+              inputMode="decimal"
+              placeholder={unit === 'kg' ? '0,5' : '1'}
               value={qtyText}
-              onChange={(e) => setQtyText(e.target.value)}
-              aria-label="Quantidade e unidade (opcional)"
-              className="w-[74px] h-12 px-2.5 rounded-xl bg-[#212121] border border-[#4a4a4a] text-xs font-semibold text-center text-[#f5f5f5] placeholder:text-[#7c7c7c] focus:border-[#10b981] outline-none shrink-0"
+              onChange={(e) => {
+                const sanitized = e.target.value.replace(/[^0-9.,]/g, '');
+                setQtyText(sanitized);
+              }}
+              aria-label="Quantidade"
+              className="w-12 h-12 px-1.5 rounded-xl bg-[#212121] border border-[#4a4a4a] text-xs font-bold text-center text-[#f5f5f5] placeholder:text-[#7c7c7c] focus:border-[#10b981] outline-none shrink-0"
             />
+
+            <select
+              value={unit}
+              onChange={(e) => {
+                setUnit(e.target.value as UnitType);
+                setIsUnitManual(true);
+              }}
+              aria-label="Unidade"
+              className="w-[54px] h-12 px-1 rounded-xl bg-[#212121] border border-[#4a4a4a] text-xs font-bold text-center text-[#10b981] focus:border-[#10b981] outline-none shrink-0 cursor-pointer"
+            >
+              {UNIT_LIST.map((u) => (
+                <option key={u} value={u} className="bg-[#212121] text-[#f5f5f5]">
+                  {u}
+                </option>
+              ))}
+            </select>
 
             <Button
               type="submit"
