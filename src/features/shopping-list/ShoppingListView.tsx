@@ -85,8 +85,14 @@ export function ShoppingListView() {
   }, [category, isUnitManual]);
 
   // Sheets / Modais
-  const [priceTarget, setPriceTarget] = useState<ShoppingItem | null>(null);
+  const [priceTargetId, setPriceTargetId] = useState<string | null>(null);
+  const [priceOpenedFromCheck, setPriceOpenedFromCheck] = useState(false);
   const [finishModalOpen, setFinishModalOpen] = useState(false);
+
+  const priceTarget = useMemo(
+    () => (priceTargetId ? (items.find((i) => i.id === priceTargetId) ?? null) : null),
+    [items, priceTargetId],
+  );
 
   const pendingItems = useMemo(() => items.filter((i) => !i.checked), [items]);
   const checkedItems = useMemo(() => items.filter((i) => i.checked), [items]);
@@ -230,9 +236,11 @@ export function ShoppingListView() {
                               {/* Checkbox 48x48px */}
                               <button
                                 type="button"
-                                onClick={() =>
-                                  void toggleCheck({ houseCode, mode, item, userName })
-                                }
+                                onClick={() => {
+                                  void toggleCheck({ houseCode, mode, item, userName });
+                                  setPriceOpenedFromCheck(true);
+                                  setPriceTargetId(item.id);
+                                }}
                                 aria-label={`Marcar ${item.name} no carrinho`}
                                 className="h-12 w-12 -ml-1 flex items-center justify-center shrink-0 cursor-pointer"
                               >
@@ -265,7 +273,10 @@ export function ShoppingListView() {
                               {/* Botão R$ opcional (48px) */}
                               <button
                                 type="button"
-                                onClick={() => setPriceTarget(item)}
+                                onClick={() => {
+                                  setPriceOpenedFromCheck(false);
+                                  setPriceTargetId(item.id);
+                                }}
                                 aria-label={`Informar preço de ${item.name}`}
                                 className={cn(
                                   'h-12 min-w-12 px-2.5 rounded-xl text-xs font-extrabold border transition-colors shrink-0 cursor-pointer',
@@ -376,7 +387,10 @@ export function ShoppingListView() {
 
                         <button
                           type="button"
-                          onClick={() => setPriceTarget(item)}
+                          onClick={() => {
+                            setPriceOpenedFromCheck(false);
+                            setPriceTargetId(item.id);
+                          }}
                           aria-label={`Editar preço de ${item.name}`}
                           className={cn(
                             'h-12 min-w-12 px-2.5 rounded-xl text-xs font-extrabold border transition-colors shrink-0 cursor-pointer',
@@ -516,7 +530,11 @@ export function ShoppingListView() {
       {/* BottomSheet de Preço R$ */}
       <PriceInputSheet
         item={priceTarget}
-        onClose={() => setPriceTarget(null)}
+        openedFromCheck={priceOpenedFromCheck}
+        onClose={() => {
+          setPriceTargetId(null);
+          setPriceOpenedFromCheck(false);
+        }}
         onSavePrice={async (item, unitPrice) => {
           await updateItemPrice({ houseCode, mode, item, unitPrice });
           showToast(
