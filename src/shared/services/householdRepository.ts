@@ -90,6 +90,11 @@ export interface HouseholdRepository {
     houseCode: string,
     entries: PurchaseHistoryEntry[],
   ) => Promise<void>;
+  updatePurchaseHistoryPrice: (
+    houseCode: string,
+    entryId: string,
+    payload: { price: number; unitPrice: number },
+  ) => Promise<void>;
   upsertForecasts: (
     houseCode: string,
     forecasts: ItemForecastRecord[],
@@ -312,6 +317,20 @@ const firestoreRepository: HouseholdRepository = {
       );
     }
     await batch.commit();
+  },
+
+  async updatePurchaseHistoryPrice(houseCode, entryId, payload) {
+    const db = getFirestoreDb();
+    if (!db) {
+      return demoRepository.updatePurchaseHistoryPrice(houseCode, entryId, payload);
+    }
+    await updateDoc(
+      doc(db, 'households', houseCode, 'purchaseHistory', entryId),
+      {
+        price: payload.price,
+        unitPrice: payload.unitPrice,
+      },
+    );
   },
 
   async upsertForecasts(houseCode, forecasts) {

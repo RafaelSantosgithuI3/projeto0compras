@@ -1,8 +1,21 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, History, Receipt, ShoppingBag } from 'lucide-react';
+import { useSessionStore } from '@/features/auth/sessionStore';
 import { useForecastStore } from '@/features/forecast/historyStore';
-import { CATEGORIES, type PurchaseHistoryEntry } from '@/shared/types/domain';
+import { ReceiptAuditSheet } from '@/features/receipt-audit/ReceiptAuditSheet';
+import type {
+  AuditTargetItem,
+  ReceiptAuditResult,
+} from '@/features/receipt-audit/services/receiptAuditService';
+import { Button } from '@/shared/components/Button';
+import { getHouseholdRepository } from '@/shared/services/householdRepository';
+import {
+  CATEGORIES,
+  type FavoriteItem,
+  type PurchaseHistoryEntry,
+} from '@/shared/types/domain';
 import { formatCurrency } from '@/shared/utils/formatCurrency';
+import { normalizeText } from '@/shared/utils/normalizeText';
 
 interface TripGroup {
   tripKey: string;
@@ -42,9 +55,11 @@ function formatQty(qty: number): string {
 }
 
 export function HistoryView() {
+  const { userName, houseCode, mode } = useSessionStore();
   const history = useForecastStore((s) => s.history);
   const isLoading = useForecastStore((s) => s.isLoading);
   const [expandedTrips, setExpandedTrips] = useState<Record<string, boolean>>({});
+  const [auditTripKey, setAuditTripKey] = useState<string | null>(null);
 
   const trips = useMemo<TripGroup[]>(() => {
     const map = new Map<string, PurchaseHistoryEntry[]>();
@@ -99,6 +114,90 @@ export function HistoryView() {
 
   const toggleTrip = (tripKey: string) => {
     setExpandedTrips((prev) => ({ ...prev, [tripKey]: !prev[tripKey] }));
+  };
+
+  const auditingTrip = useMemo(
+    () => (auditTripKey ? (trips.find((t) => t.tripKey === auditTripKey) ?? null) : null),
+    [trips, auditTripKey],
+  );
+
+  const auditingTripItems = useMemo<AuditTargetItem[]>(
+    () =>
+      auditingTrip
+        ? auditingTrip.items.map((item) => ({
+            id: item.id,
+            name: item.rawName,
+            quantity: item.quantity,
+            unit: item.unit,
+            price: resolveItemPrice(item) ?? 0,
+          }))
+        : [],
+    [auditingTrip],
+  );
+
+  const handleApplyTripReceiptAudit = async (audit: ReceiptAuditResult) => {
+    if (!auditingTrip) return;
+    const repo = getHouseholdRepository(mode);
+    const now = new Date().toISOString();
+
+    for (const diff of audit.priceDifferences) {
+      const entry = auditingTrip.items.find((i) => i.id === diff.itemId);
+      if (!entry) continue;
+      const nextUnitPrice =
+        entry.quantity > 0
+          ? Number((diff.receiptPrice / entry.quantity).toFixed(4))
+          : diff.receiptPrice;
+      await repo.updatePurchaseHistoryPrice(houseCode, entry.id, {
+        price: Number(diff.receiptPrice.toFixed(2)),
+        unitPrice: nextUnitPrice,
+      });
+    }
+
+    if (audit.missingFromList.length > 0) {
+      const tripIdToUse =
+        auditingTrip.items[0]?.tripId ?? auditingTrip.tripKey;
+      const newEntries: PurchaseHistoryEntry[] = audit.missingFromList.map(
+        (extra, idx) => {
+          const normalized = normalizeText(extra.receiptName);
+          const qty = extra.quantity > 0 ? extra.quantity : 1;
+          const unitPrice = Number((extra.receiptPrice / qty).toFixed(4));
+          return {
+            id: `ph-audit-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+            tripId: tripIdToUse,
+            rawName: extra.receiptName.trim(),
+            canonicalName: normalized.split(' ')[0] || normalized,
+            category: extra.category,
+            quantity: qty,
+            unit: extra.unit,
+            unitPrice,
+            price: Number(extra.receiptPrice.toFixed(2)),
+            purchasedAt: auditingTrip.purchasedAt,
+            purchasedBy: userName,
+            addedBy: userName,
+            checkedBy: userName,
+          };
+        },
+      );
+
+      await repo.addPurchaseHistoryEntries(houseCode, newEntries);
+
+      // Salva também em favorites sem duplicar
+      for (const extra of audit.missingFromList) {
+        const normalized = normalizeText(extra.receiptName);
+        const qty = extra.quantity > 0 ? extra.quantity : 1;
+        const fav: FavoriteItem = {
+          id: `fav-${normalized.replace(/\s+/g, '-')}`,
+          name: extra.receiptName.trim(),
+          normalizedName: normalized,
+          category: extra.category,
+          defaultQuantity: qty,
+          unit: extra.unit,
+          lastPrice: Number((extra.receiptPrice / qty).toFixed(2)),
+          updatedAt: now,
+        };
+        await repo.upsertFavorite(houseCode, fav);
+      }
+    }
   };
 
   return (
@@ -222,6 +321,18 @@ export function HistoryView() {
                         </div>
                       );
                     })}
+
+                    <div className="p-3 bg-[#262626]">
+                      <Button
+                        variant="secondary"
+                        fullWidth
+                        onClick={() => setAuditTripKey(trip.tripKey)}
+                        className="border-[#10b981]/40 text-[#f5f5f5]"
+                      >
+                        <Receipt className="h-4 w-4 text-[#10b981]" />
+                        Conferir com Nota Fiscal
+                      </Button>
+                    </div>
                   </div>
                 ) : null}
               </section>
@@ -229,6 +340,14 @@ export function HistoryView() {
           })}
         </div>
       )}
+
+      <ReceiptAuditSheet
+        open={Boolean(auditingTrip)}
+        onClose={() => setAuditTripKey(null)}
+        title="Conferir Compra com Nota Fiscal"
+        items={auditingTripItems}
+        onApplyAudit={handleApplyTripReceiptAudit}
+      />
     </div>
   );
 }

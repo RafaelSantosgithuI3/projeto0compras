@@ -10,6 +10,7 @@ interface FinishPurchaseModalProps {
   onClose: () => void;
   checkedItems: ShoppingItem[];
   pendingCount: number;
+  onOpenReceiptAudit: () => void;
   onConfirm: () => Promise<void>;
 }
 
@@ -18,6 +19,7 @@ export function FinishPurchaseModal({
   onClose,
   checkedItems,
   pendingCount,
+  onOpenReceiptAudit,
   onConfirm,
 }: FinishPurchaseModalProps) {
   const [submitting, setSubmitting] = useState(false);
@@ -88,6 +90,19 @@ export function FinishPurchaseModal({
             </span>
           </li>
         </ul>
+
+        <Button
+          variant="secondary"
+          fullWidth
+          onClick={() => {
+            onClose();
+            onOpenReceiptAudit();
+          }}
+          className="border-[#10b981]/40 text-[#f5f5f5]"
+        >
+          <Receipt className="h-4 w-4 text-[#10b981]" />
+          Conferir com Nota Fiscal
+        </Button>
       </div>
     </Modal>
   );

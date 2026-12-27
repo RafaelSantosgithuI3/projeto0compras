@@ -15,6 +15,11 @@ import {
 import { isGeminiConfigured } from '@/config/env';
 import { useSessionStore } from '@/features/auth/sessionStore';
 import { useFavoritesStore } from '@/features/favorites/favoritesStore';
+import { ReceiptAuditSheet } from '@/features/receipt-audit/ReceiptAuditSheet';
+import type {
+  AuditTargetItem,
+  ReceiptAuditResult,
+} from '@/features/receipt-audit/services/receiptAuditService';
 import { Button } from '@/shared/components/Button';
 import { useToastStore } from '@/shared/components/Toast';
 import {
@@ -105,6 +110,7 @@ export function ShoppingListView() {
   const [priceOpenedFromCheck, setPriceOpenedFromCheck] = useState(false);
   const [editTargetId, setEditTargetId] = useState<string | null>(null);
   const [finishModalOpen, setFinishModalOpen] = useState(false);
+  const [receiptAuditOpen, setReceiptAuditOpen] = useState(false);
   const [isScanningLabel, setIsScanningLabel] = useState(false);
   const [scanSheetOpen, setScanSheetOpen] = useState(false);
   const [scanResult, setScanResult] = useState<LabelScanResult | null>(null);
@@ -239,6 +245,52 @@ export function ShoppingListView() {
       );
     } finally {
       setIsScanningLabel(false);
+    }
+  };
+
+  const cartAuditItems = useMemo<AuditTargetItem[]>(
+    () =>
+      checkedItems.map((i) => ({
+        id: i.id,
+        name: i.name,
+        quantity: i.quantity,
+        unit: i.unit,
+        price: Number((i.quantity * i.unitPrice).toFixed(2)),
+      })),
+    [checkedItems],
+  );
+
+  const handleApplyCartReceiptAudit = async (audit: ReceiptAuditResult) => {
+    for (const diff of audit.priceDifferences) {
+      const target = checkedItems.find((i) => i.id === diff.itemId);
+      if (!target) continue;
+      const nextUnitPrice =
+        target.quantity > 0
+          ? Number((diff.receiptPrice / target.quantity).toFixed(4))
+          : diff.receiptPrice;
+      await updateItemPrice({
+        houseCode,
+        mode,
+        item: target,
+        unitPrice: nextUnitPrice,
+      });
+    }
+
+    for (const extra of audit.missingFromList) {
+      const unitPrice =
+        extra.quantity > 0
+          ? Number((extra.receiptPrice / extra.quantity).toFixed(4))
+          : extra.receiptPrice;
+      await addScannedItemToCart({
+        houseCode,
+        mode,
+        userName,
+        name: extra.receiptName,
+        category: extra.category,
+        quantity: extra.quantity,
+        unit: extra.unit,
+        unitPrice,
+      });
     }
   };
 
@@ -759,7 +811,17 @@ export function ShoppingListView() {
         onClose={() => setFinishModalOpen(false)}
         checkedItems={checkedItems}
         pendingCount={pendingItems.length}
+        onOpenReceiptAudit={() => setReceiptAuditOpen(true)}
         onConfirm={handleFinishPurchase}
+      />
+
+      {/* BottomSheet de Conferência de Nota Fiscal (Carrinho) */}
+      <ReceiptAuditSheet
+        open={receiptAuditOpen}
+        onClose={() => setReceiptAuditOpen(false)}
+        title="Conferir Carrinho com Nota Fiscal"
+        items={cartAuditItems}
+        onApplyAudit={handleApplyCartReceiptAudit}
       />
     </div>
   );
