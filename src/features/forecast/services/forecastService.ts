@@ -265,6 +265,8 @@ export async function processCompletedPurchaseForecasts(params: {
     const itemTotalPrice =
       item.unitPrice > 0 ? Number((quantity * item.unitPrice).toFixed(2)) : null;
 
+    const itemPurchasedBy = item.checkedBy || item.addedBy || purchasedBy;
+
     return {
       id: `ph-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
       tripId,
@@ -276,8 +278,9 @@ export async function processCompletedPurchaseForecasts(params: {
       unitPrice: item.unitPrice,
       price: itemTotalPrice,
       purchasedAt: nowIso,
-      purchasedBy,
-      checkedBy: item.checkedBy ?? purchasedBy,
+      purchasedBy: itemPurchasedBy,
+      addedBy: item.addedBy || null,
+      checkedBy: item.checkedBy ?? null,
     };
   });
 

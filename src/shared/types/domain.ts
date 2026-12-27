@@ -81,6 +81,7 @@ export const PurchaseHistoryEntrySchema = z.object({
   price: z.number().min(0).nullable().optional(),
   purchasedAt: z.string(),
   purchasedBy: z.string().min(1),
+  addedBy: z.string().nullable().optional(),
   checkedBy: z.string().nullable().optional(),
 });
 

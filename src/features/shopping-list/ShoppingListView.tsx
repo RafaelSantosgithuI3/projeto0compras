@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Pencil,
   Plus,
   ShoppingBag,
   ShoppingCart,
@@ -27,6 +28,7 @@ import {
 } from '@/shared/utils/classifyCategory';
 import { cn } from '@/shared/utils/cn';
 import { formatCurrency } from '@/shared/utils/formatCurrency';
+import { EditItemSheet } from './EditItemSheet';
 import { FinishPurchaseModal } from './FinishPurchaseModal';
 import { PriceInputSheet } from './PriceInputSheet';
 import { useShoppingStore } from './shoppingStore';
@@ -52,6 +54,7 @@ export function ShoppingListView() {
     isLoading,
     addItem,
     updateItemPrice,
+    updateItemDetails,
     toggleCheck,
     deleteItem,
     finishPurchase,
@@ -87,11 +90,16 @@ export function ShoppingListView() {
   // Sheets / Modais
   const [priceTargetId, setPriceTargetId] = useState<string | null>(null);
   const [priceOpenedFromCheck, setPriceOpenedFromCheck] = useState(false);
+  const [editTargetId, setEditTargetId] = useState<string | null>(null);
   const [finishModalOpen, setFinishModalOpen] = useState(false);
 
   const priceTarget = useMemo(
     () => (priceTargetId ? (items.find((i) => i.id === priceTargetId) ?? null) : null),
     [items, priceTargetId],
+  );
+  const editTarget = useMemo(
+    () => (editTargetId ? (items.find((i) => i.id === editTargetId) ?? null) : null),
+    [items, editTargetId],
   );
 
   const pendingItems = useMemo(() => items.filter((i) => !i.checked), [items]);
@@ -247,14 +255,17 @@ export function ShoppingListView() {
                                 <span className="h-6 w-6 rounded-lg border-2 border-[#b0b0b0] hover:border-[#10b981] transition-colors" />
                               </button>
 
-                              {/* Nome, Qtd e Inicial */}
-                              <div className="flex-1 min-w-0">
+                              {/* Nome, Qtd e Inicial (toque abre edição) */}
+                              <div
+                                className="flex-1 min-w-0 cursor-pointer py-1"
+                                onClick={() => setEditTargetId(item.id)}
+                              >
                                 <p className="text-sm font-bold text-[#f5f5f5] truncate">
                                   {item.name}
                                 </p>
                                 <div className="flex items-center gap-2 mt-0.5 text-xs text-[#b0b0b0]">
                                   <span className="font-semibold text-[#10b981]">
-                                    {item.quantity} {item.unit}
+                                    {String(item.quantity).replace('.', ',')} {item.unit}
                                   </span>
                                   {subtotal > 0 ? (
                                     <span className="text-[#f5f5f5] font-semibold">
@@ -269,6 +280,16 @@ export function ShoppingListView() {
                                   </span>
                                 </div>
                               </div>
+
+                              {/* Botão Editar (Pencil) */}
+                              <button
+                                type="button"
+                                onClick={() => setEditTargetId(item.id)}
+                                aria-label={`Editar ${item.name}`}
+                                className="h-12 w-10 rounded-xl text-[#b0b0b0] hover:text-[#f5f5f5] inline-flex items-center justify-center shrink-0 cursor-pointer"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
 
                               {/* Botão R$ opcional (48px) */}
                               <button
@@ -361,13 +382,16 @@ export function ShoppingListView() {
                           </span>
                         </button>
 
-                        <div className="flex-1 min-w-0">
+                        <div
+                          className="flex-1 min-w-0 cursor-pointer py-1"
+                          onClick={() => setEditTargetId(item.id)}
+                        >
                           <p className="text-sm font-semibold text-[#b0b0b0] line-through truncate">
                             {item.name}
                           </p>
                           <div className="flex items-center gap-2 mt-0.5 text-xs text-[#b0b0b0]">
                             <span>
-                              {item.quantity} {item.unit}
+                              {String(item.quantity).replace('.', ',')} {item.unit}
                             </span>
                             {subtotal > 0 ? (
                               <span className="text-[#34d399] font-semibold">
@@ -384,6 +408,15 @@ export function ShoppingListView() {
                             ) : null}
                           </div>
                         </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setEditTargetId(item.id)}
+                          aria-label={`Editar ${item.name}`}
+                          className="h-12 w-10 rounded-xl text-[#b0b0b0] hover:text-[#f5f5f5] inline-flex items-center justify-center shrink-0 cursor-pointer"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
 
                         <button
                           type="button"
@@ -543,6 +576,21 @@ export function ShoppingListView() {
               : `Preço de "${item.name}" removido`,
             'success',
           );
+        }}
+      />
+
+      {/* BottomSheet de Edição do Item */}
+      <EditItemSheet
+        item={editTarget}
+        onClose={() => setEditTargetId(null)}
+        onSave={async (itemId, values) => {
+          await updateItemDetails({
+            houseCode,
+            mode,
+            itemId,
+            ...values,
+          });
+          showToast(`"${values.name}" atualizado!`, 'success');
         }}
       />
 

@@ -182,7 +182,12 @@ export function HistoryView() {
                     {trip.items.map((item) => {
                       const cat = CATEGORIES[item.category];
                       const itemPrice = resolveItemPrice(item);
-                      const pickedBy = item.checkedBy || item.purchasedBy;
+                      const pickedBy = item.purchasedBy || item.checkedBy || '—';
+                      const addedBy = item.addedBy || null;
+                      const isDifferentPerson =
+                        Boolean(addedBy) &&
+                        addedBy!.trim().toLowerCase() !==
+                          pickedBy.trim().toLowerCase();
 
                       return (
                         <div
@@ -195,7 +200,11 @@ export function HistoryView() {
                             </p>
                             <p className="text-xs text-[#b0b0b0] mt-0.5">
                               {formatQty(item.quantity)} {item.unit} • {cat.label} •{' '}
-                              <span className="text-[#d4d4d4]">por {pickedBy}</span>
+                              <span className="text-[#d4d4d4]">
+                                {isDifferentPerson
+                                  ? `pego por ${pickedBy} • add por ${addedBy}`
+                                  : `por ${pickedBy}`}
+                              </span>
                             </p>
                           </div>
 

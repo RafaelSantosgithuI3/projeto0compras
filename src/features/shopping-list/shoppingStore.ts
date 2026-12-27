@@ -38,6 +38,15 @@ interface ShoppingState {
     item: ShoppingItem;
     unitPrice: number;
   }) => Promise<void>;
+  updateItemDetails: (params: {
+    houseCode: string;
+    mode: StorageMode;
+    itemId: string;
+    name: string;
+    quantity: number;
+    unit: UnitType;
+    category: CategoryId;
+  }) => Promise<void>;
   toggleCheck: (params: {
     houseCode: string;
     mode: StorageMode;
@@ -138,7 +147,45 @@ export const useShoppingStore = create<ShoppingState>((set, get) => ({
       items: get().items.map((i) => (i.id === item.id ? updated : i)),
     });
     const repo = getHouseholdRepository(mode);
-    void repo.upsertShoppingItem(houseCode, updated);
+    repo.upsertShoppingItem(houseCode, updated).catch((err) => {
+      console.error('[Firestore] Erro ao salvar preço do item:', err);
+    });
+  },
+
+  updateItemDetails: async ({
+    houseCode,
+    mode,
+    itemId,
+    name,
+    quantity,
+    unit,
+    category,
+  }) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const now = new Date().toISOString();
+    const payload = {
+      name: trimmed,
+      normalizedName: normalizeText(trimmed),
+      quantity: quantity > 0 ? quantity : 1,
+      unit,
+      category,
+      updatedAt: now,
+    };
+
+    // Atualização otimista preservando checked, checkedBy, checkedAt, unitPrice e addedBy
+    set({
+      items: get().items.map((i) =>
+        i.id === itemId ? { ...i, ...payload } : i,
+      ),
+    });
+
+    const repo = getHouseholdRepository(mode);
+    try {
+      await repo.updateShoppingItemFields(houseCode, itemId, payload);
+    } catch (err) {
+      console.error('[Firestore] Erro ao editar item:', err);
+    }
   },
 
   toggleCheck: async ({ houseCode, mode, item, userName }) => {

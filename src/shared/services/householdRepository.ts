@@ -57,6 +57,18 @@ export interface HouseholdRepository {
       updatedAt: string;
     },
   ) => Promise<void>;
+  updateShoppingItemFields: (
+    houseCode: string,
+    itemId: string,
+    payload: {
+      name: string;
+      normalizedName: string;
+      quantity: number;
+      unit: ShoppingItem['unit'];
+      category: ShoppingItem['category'];
+      updatedAt: string;
+    },
+  ) => Promise<void>;
   deleteShoppingItem: (houseCode: string, itemId: string) => Promise<void>;
   removeShoppingItems: (houseCode: string, itemIds: string[]) => Promise<void>;
   upsertFavorite: (houseCode: string, fav: FavoriteItem) => Promise<void>;
@@ -200,6 +212,24 @@ const firestoreRepository: HouseholdRepository = {
         checked: payload.checked,
         checkedBy: payload.checked ? payload.checkedBy : null,
         checkedAt: payload.checked ? payload.checkedAt : null,
+        updatedAt: payload.updatedAt,
+      },
+    );
+  },
+
+  async updateShoppingItemFields(houseCode, itemId, payload) {
+    const db = getFirestoreDb();
+    if (!db) {
+      return demoRepository.updateShoppingItemFields(houseCode, itemId, payload);
+    }
+    await updateDoc(
+      doc(db, 'households', houseCode, 'shoppingItems', itemId),
+      {
+        name: payload.name,
+        normalizedName: payload.normalizedName,
+        quantity: payload.quantity,
+        unit: payload.unit,
+        category: payload.category,
         updatedAt: payload.updatedAt,
       },
     );
