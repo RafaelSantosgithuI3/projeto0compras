@@ -87,12 +87,21 @@ ${JSON.stringify(params.items)}
 
 REGRAS OBRIGATÓRIAS:
 1. Leia todos os itens da nota fiscal e EVITE DUPLICAR linhas que apareçam repetidas na sobreposição entre duas fotos.
-2. Extraia o valor total final pago na nota em "receiptTotal" (número, ou null se não visível).
-3. Para cada linha da nota, extraia nome limpo em português, quantidade, unidade e o VALOR TOTAL PAGO NAQUELE ITEM ("receiptPrice").
-4. Faça correlação semântica com a lista do app (ex: "LEITE PO ITALAC 1KG" na nota corresponde a "Leite em pó" na lista).
-5. Classifique os resultados:
-   - "priceDifferences": itens presentes nos dois, mas com diferença absoluta maior que R$ 0,05 (|receiptPrice - listPrice| > 0.05). Use "difference": Number((receiptPrice - listPrice).toFixed(2)) e o "itemId" EXATO da lista.
-   - "missingFromList": itens presentes na nota que NÃO estavam na lista do app. Sugira "category" entre: hortifruti, acougue, laticinios, mercearia, bebidas, limpeza, higiene, outros.
+2. AGRUPAMENTO OBRIGATÓRIO DE LINHAS REPETIDAS DA NOTA (ANTES DE COMPARAR):
+   - Notas fiscais frequentemente listam o mesmo produto em várias linhas separadas quando o caixa bipa unidade por unidade (ex: 3 linhas de "1x LEITE INTEGRAL R$ 5,50").
+   - ANTES de comparar com a lista de compras, CONSOLIDE/AGRUPE todos os itens idênticos da nota em um único registro, somando as quantidades (quantity: 3) e somando o valor total pago (receiptPrice: 16.50).
+   - NUNCA classifique unidades repetidas do mesmo produto como "missingFromList" se o produto já existe na lista de compras.
+3. Extraia o valor total final pago na nota em "receiptTotal" (número, ou null se não visível).
+4. CRUZAMENTO HÍBRIDO (NOME SEMÂNTICO + PREÇO):
+   - Não dependa apenas do nome para dar match entre a nota e a lista de compras.
+   - Faça correlação semântica ignorando marcas e abreviações (ex: "LEITE PO ITALAC 1KG" -> "Leite em pó", "DET LIQ YPE 500" -> "Detergente", "BISCOITO RECH" -> "Bolacha").
+   - Use o PREÇO como critério forte de desempate: se a abreviação for confusa mas o valor na nota for igual (ou muito próximo) ao preço anotado em um item ainda sem match na lista, correlacione os dois.
+5. COMPARAÇÃO INTELIGENTE DE PREÇO (UNITÁRIO VS. TOTAL):
+   - Considere que no app o usuário pode ter anotado o valor total daquele item ou o valor unitário.
+   - Compare "listPrice" com o valor total consolidado da nota ("receiptPrice") e SÓ reporte em "priceDifferences" quando houver divergência real maior que R$ 0,05 (|receiptPrice - listPrice| > 0.05) APÓS a consolidação das quantidades.
+6. Classifique os resultados:
+   - "priceDifferences": itens presentes nos dois com divergência real > R$ 0,05 após consolidação. Use "difference": Number((receiptPrice - listPrice).toFixed(2)) e o "itemId" EXATO da lista.
+   - "missingFromList": itens presentes na nota que NÃO estavam na lista do app (já consolidados sem duplicar). Sugira "category" entre: hortifruti, acougue, laticinios, mercearia, bebidas, limpeza, higiene, outros.
    - "missingFromReceipt": itens da lista do app que NÃO apareceram na nota fiscal. Use o "itemId" EXATO da lista.
    - "matchedOkCount": quantidade de itens que bateram certinho (diferença <= R$ 0,05).
 
@@ -347,12 +356,21 @@ ${params.rawText.slice(0, 25000)}
 """
 
 REGRAS OBRIGATÓRIAS:
-1. Extraia cada produto, quantidade, unidade e VALOR TOTAL PAGO NAQUELE ITEM ("receiptPrice") diretamente do texto da NFC-e.
+1. AGRUPAMENTO OBRIGATÓRIO DE LINHAS REPETIDAS DA NOTA (ANTES DE COMPARAR):
+   - Notas fiscais frequentemente listam o mesmo produto em várias linhas separadas quando o caixa bipa unidade por unidade (ex: 3 linhas de "1x LEITE INTEGRAL R$ 5,50").
+   - ANTES de comparar com a lista de compras, CONSOLIDE/AGRUPE todos os itens idênticos da NFC-e em um único registro, somando as quantidades (quantity: 3) e somando o valor total pago (receiptPrice: 16.50).
+   - NUNCA classifique unidades repetidas do mesmo produto como "missingFromList" se o produto já existe na lista de compras.
 2. Extraia o valor total final pago na nota em "receiptTotal" (número, ou null se não encontrado).
-3. Faça correlação semântica com a lista do app ignorando abreviações fiscais da SEFAZ (ex: "LT PO INT ITALAC" -> "Leite em pó", "PT FRANGO RESF" -> "Peito de Frango").
-4. Classifique os resultados:
-   - "priceDifferences": itens presentes nos dois com |receiptPrice - listPrice| > 0.05. Use "itemId" EXATO da lista e "difference": Number((receiptPrice - listPrice).toFixed(2)).
-   - "missingFromList": itens presentes na NFC-e que NÃO estavam na lista do app. Sugira "category" entre: hortifruti, acougue, laticinios, mercearia, bebidas, limpeza, higiene, outros.
+3. CRUZAMENTO HÍBRIDO (NOME SEMÂNTICO + PREÇO):
+   - Não dependa apenas do nome para dar match entre a NFC-e e a lista de compras.
+   - Faça correlação semântica ignorando abreviações fiscais da SEFAZ (ex: "LT PO INT ITALAC" -> "Leite em pó", "DET LIQ YPE 500" -> "Detergente", "BISCOITO RECH" -> "Bolacha", "PT FRANGO RESF" -> "Peito de Frango").
+   - Use o PREÇO como critério forte de desempate: se a abreviação for confusa mas o valor na nota for igual (ou muito próximo) ao preço anotado em um item ainda sem match na lista, correlacione os dois.
+4. COMPARAÇÃO INTELIGENTE DE PREÇO (UNITÁRIO VS. TOTAL):
+   - Considere que no app o usuário pode ter anotado o valor total daquele item ou o valor unitário.
+   - Compare "listPrice" com o valor total consolidado da nota ("receiptPrice") e SÓ reporte em "priceDifferences" quando houver divergência real maior que R$ 0,05 (|receiptPrice - listPrice| > 0.05) APÓS a consolidação das quantidades.
+5. Classifique os resultados:
+   - "priceDifferences": itens presentes nos dois com divergência real > R$ 0,05 após consolidação. Use "itemId" EXATO da lista e "difference": Number((receiptPrice - listPrice).toFixed(2)).
+   - "missingFromList": itens presentes na NFC-e que NÃO estavam na lista do app (já consolidados sem duplicar). Sugira "category" entre: hortifruti, acougue, laticinios, mercearia, bebidas, limpeza, higiene, outros.
    - "missingFromReceipt": itens da lista do app que NÃO apareceram na NFC-e. Use "itemId" EXATO da lista.
    - "matchedOkCount": quantidade de itens que bateram certinho (diferença <= R$ 0,05).
 

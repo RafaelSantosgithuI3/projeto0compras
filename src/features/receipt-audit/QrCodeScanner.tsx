@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
-import { CameraOff, Loader2 } from 'lucide-react';
+import { CameraOff, Flashlight, FlashlightOff, Loader2 } from 'lucide-react';
 import { Button } from '@/shared/components/Button';
 
 interface QrCodeScannerProps {
@@ -8,21 +8,40 @@ interface QrCodeScannerProps {
   onCancel: () => void;
 }
 
+type ExtendedCapabilities = MediaTrackCapabilities & {
+  torch?: boolean;
+};
+
+type ExtendedConstraintSet = MediaTrackConstraintSet & {
+  focusMode?: string;
+  torch?: boolean;
+};
+
 export function QrCodeScanner({ onDetected, onCancel }: QrCodeScannerProps) {
   const reactId = useId().replace(/:/g, '');
   const elementId = `nfce-qr-reader-${reactId}`;
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const videoTrackRef = useRef<MediaStreamTrack | null>(null);
   const handledRef = useRef(false);
+
   const [starting, setStarting] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
 
   useEffect(() => {
     let active = true;
-    const scanner = new Html5Qrcode(elementId);
+    const scanner = new Html5Qrcode(elementId, {
+      verbose: false,
+      experimentalFeatures: {
+        useBarCodeDetectorIfSupported: true,
+      },
+    });
     scannerRef.current = scanner;
 
     const stopSafely = async () => {
+      videoTrackRef.current = null;
       try {
         if (scanner.isScanning) {
           await scanner.stop();
@@ -37,13 +56,56 @@ export function QrCodeScanner({ onDetected, onCancel }: QrCodeScannerProps) {
       }
     };
 
+    const configureCameraTrack = async () => {
+      try {
+        const container = document.getElementById(elementId);
+        const video = container?.querySelector('video');
+        const stream = video?.srcObject;
+        if (!(stream instanceof MediaStream)) return;
+        const track = stream.getVideoTracks()[0];
+        if (!track) return;
+
+        videoTrackRef.current = track;
+
+        // Tenta habilitar foco contínuo para QR Codes densos de NFC-e
+        try {
+          const focusConstraint: ExtendedConstraintSet = {
+            focusMode: 'continuous',
+          };
+          await track.applyConstraints({
+            advanced: [focusConstraint],
+          });
+        } catch {
+          // Alguns navegadores/aparelhos não expõem focusMode
+        }
+
+        // Verifica suporte à lanterna (torch)
+        if (typeof track.getCapabilities === 'function') {
+          const caps = track.getCapabilities() as ExtendedCapabilities;
+          if (active && caps.torch) {
+            setTorchSupported(true);
+          }
+        }
+      } catch {
+        // Não quebra o scanner se constraints avançadas não forem suportadas
+      }
+    };
+
     scanner
       .start(
         { facingMode: 'environment' },
         {
           fps: 10,
-          qrbox: { width: 220, height: 220 },
-          aspectRatio: 1,
+          qrbox: (viewfinderWidth, viewfinderHeight) => {
+            const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+            const size = Math.max(180, Math.min(Math.floor(minEdge * 0.75), 320));
+            return { width: size, height: size };
+          },
+          videoConstraints: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
         },
         (decodedText) => {
           if (handledRef.current || !active) return;
@@ -57,7 +119,9 @@ export function QrCodeScanner({ onDetected, onCancel }: QrCodeScannerProps) {
         },
       )
       .then(() => {
-        if (active) setStarting(false);
+        if (!active) return;
+        setStarting(false);
+        void configureCameraTrack();
       })
       .catch((err: unknown) => {
         if (!active) return;
@@ -68,8 +132,8 @@ export function QrCodeScanner({ onDetected, onCancel }: QrCodeScannerProps) {
             : 'Não foi possível acessar a câmera traseira.';
         setError(
           /permission|notallowed/i.test(msg)
-            ? 'Permissão de câmera negada. Libere a câmera no navegador ou cole o link da nota abaixo.'
-            : 'Câmera indisponível neste aparelho. Cole o link da nota ou use a aba "Foto da Nota".',
+            ? 'Permissão de câmera negada. Libere a câmera no navegador ou use "Ler QR de uma foto".'
+            : 'Câmera ao vivo indisponível. Use "Ler QR de uma foto" ou a aba "Foto da Nota".',
         );
       });
 
@@ -79,6 +143,21 @@ export function QrCodeScanner({ onDetected, onCancel }: QrCodeScannerProps) {
     };
   }, [elementId, onDetected]);
 
+  const handleToggleTorch = async () => {
+    const track = videoTrackRef.current;
+    if (!track) return;
+    const nextState = !torchOn;
+    try {
+      const torchConstraint: ExtendedConstraintSet = { torch: nextState };
+      await track.applyConstraints({
+        advanced: [torchConstraint],
+      });
+      setTorchOn(nextState);
+    } catch {
+      // Ignora caso o aparelho recuse alternar a lanterna
+    }
+  };
+
   return (
     <div className="space-y-3">
       <div className="relative rounded-2xl overflow-hidden bg-[#181818] border border-[#4a4a4a] min-h-[260px] flex items-center justify-center">
@@ -87,14 +166,29 @@ export function QrCodeScanner({ onDetected, onCancel }: QrCodeScannerProps) {
         {starting && !error ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#181818]/90 text-xs text-[#b0b0b0]">
             <Loader2 className="h-6 w-6 animate-spin text-[#10b981]" />
-            <span>Abrindo câmera traseira...</span>
+            <span>Abrindo câmera traseira HD...</span>
           </div>
         ) : null}
 
-        {!starting && !error ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="h-52 w-52 rounded-2xl border-2 border-[#10b981] shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]" />
-          </div>
+        {!starting && !error && torchSupported ? (
+          <button
+            type="button"
+            onClick={() => void handleToggleTorch()}
+            aria-label={torchOn ? 'Desligar lanterna' : 'Ligar lanterna'}
+            className="absolute top-3 right-3 z-10 h-11 px-3 rounded-xl bg-black/70 border border-[#4a4a4a] text-xs font-semibold text-[#f5f5f5] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            {torchOn ? (
+              <>
+                <FlashlightOff className="h-4 w-4 text-[#fbbf24]" />
+                <span>Desligar</span>
+              </>
+            ) : (
+              <>
+                <Flashlight className="h-4 w-4 text-[#10b981]" />
+                <span>Lanterna</span>
+              </>
+            )}
+          </button>
         ) : null}
 
         {error ? (

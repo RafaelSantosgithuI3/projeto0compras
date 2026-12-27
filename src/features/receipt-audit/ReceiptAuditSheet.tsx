@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Html5Qrcode } from 'html5-qrcode';
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  Image as ImageIcon,
   Link2,
   Loader2,
   PlusCircle,
@@ -64,9 +66,12 @@ export function ReceiptAuditSheet({
   const showToast = useToastStore((s) => s.showToast);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const qrPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const qrFileDecoderId = `nfce-qr-file-decoder-${useId().replace(/:/g, '')}`;
 
   const [activeMode, setActiveMode] = useState<AuditModeTab>('qr');
   const [scannerActive, setScannerActive] = useState(false);
+  const [decodingQrPhoto, setDecodingQrPhoto] = useState(false);
   const [manualUrl, setManualUrl] = useState('');
   const [qrLoading, setQrLoading] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
@@ -158,6 +163,41 @@ export function ReceiptAuditSheet({
   const handleManualUrlSubmit = (e: FormEvent) => {
     e.preventDefault();
     void processNfceUrl(manualUrl);
+  };
+
+  const handleQrPhotoSelected = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setScannerActive(false);
+    setQrError(null);
+    setDecodingQrPhoto(true);
+
+    const decoder = new Html5Qrcode(qrFileDecoderId, {
+      verbose: false,
+      experimentalFeatures: {
+        useBarCodeDetectorIfSupported: true,
+      },
+    });
+
+    try {
+      const decodedText = await decoder.scanFile(file, false);
+      setManualUrl(decodedText.trim());
+      setDecodingQrPhoto(false);
+      await processNfceUrl(decodedText.trim());
+    } catch {
+      setDecodingQrPhoto(false);
+      setQrError(
+        'Não encontramos um QR Code nítido nessa foto. Tente aproximar do QR Code ou use a aba "Foto da Nota".',
+      );
+    } finally {
+      try {
+        decoder.clear();
+      } catch {
+        // Ignora limpeza de DOM
+      }
+    }
   };
 
   const handleSimulateQrDemo = async () => {
@@ -334,27 +374,51 @@ export function ReceiptAuditSheet({
 
           {activeMode === 'qr' ? (
             <div className="space-y-4">
-              {qrLoading ? (
+              {/* Container oculto usado pelo Html5Qrcode.scanFile */}
+              <div id={qrFileDecoderId} className="hidden" />
+              <input
+                ref={qrPhotoInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={(e) => void handleQrPhotoSelected(e)}
+                className="hidden"
+              />
+
+              {qrLoading || decodingQrPhoto ? (
                 <div className="rounded-2xl bg-[#3c3c3c] border border-[#10b981]/40 p-6 text-center space-y-3">
                   <Loader2 className="h-8 w-8 animate-spin text-[#10b981] mx-auto" />
                   <p className="text-sm font-bold text-[#f5f5f5]">
-                    Buscando dados na SEFAZ e comparando com sua lista...
+                    {decodingQrPhoto
+                      ? 'Lendo QR Code da foto...'
+                      : 'Buscando dados na SEFAZ e comparando com sua lista...'}
                   </p>
                   <p className="text-xs text-[#b0b0b0]">
                     Isso costuma levar apenas alguns segundos.
                   </p>
                 </div>
               ) : scannerActive ? (
-                <QrCodeScanner
-                  onDetected={(text) => {
-                    setManualUrl(text);
-                    void processNfceUrl(text);
-                  }}
-                  onCancel={() => setScannerActive(false)}
-                />
+                <div className="space-y-3">
+                  <QrCodeScanner
+                    onDetected={(text) => {
+                      setManualUrl(text);
+                      void processNfceUrl(text);
+                    }}
+                    onCancel={() => setScannerActive(false)}
+                  />
+                  <Button
+                    variant="outline"
+                    fullWidth
+                    onClick={() => qrPhotoInputRef.current?.click()}
+                    className="border-[#10b981]/40 text-[#34d399]"
+                  >
+                    <ImageIcon className="h-4 w-4 text-[#10b981]" />
+                    Dificuldade de foco? Ler QR de uma foto
+                  </Button>
+                </div>
               ) : (
                 <>
-                  <div className="rounded-2xl bg-[#3c3c3c] border border-[#4a4a4a] p-4 space-y-3">
+                  <div className="rounded-2xl bg-[#3c3c3c] border border-[#4a4a4a] p-4 space-y-2.5">
                     <p className="text-xs text-[#b0b0b0] leading-relaxed">
                       Aponte a câmera para o <strong className="text-[#f5f5f5]">QR Code da NFC-e</strong>.
                       O app lê a nota direto da SEFAZ e compara todos os itens e valores automaticamente.
@@ -370,6 +434,18 @@ export function ReceiptAuditSheet({
                     >
                       <QrCode className="h-5 w-5" />
                       Abrir Câmera para QR Code
+                    </Button>
+
+                    <Button
+                      variant="secondary"
+                      fullWidth
+                      onClick={() => {
+                        setQrError(null);
+                        qrPhotoInputRef.current?.click();
+                      }}
+                    >
+                      <ImageIcon className="h-4 w-4 text-[#10b981]" />
+                      Ler QR de uma foto (câmera nativa)
                     </Button>
                   </div>
 
