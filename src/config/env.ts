@@ -15,7 +15,6 @@ const EnvSchema = z.object({
   VITE_FIREBASE_STORAGE_BUCKET: optionalString,
   VITE_FIREBASE_MESSAGING_SENDER_ID: optionalString,
   VITE_FIREBASE_APP_ID: optionalString,
-  VITE_GEMINI_API_KEY: optionalString,
   VITE_GOOGLE_CLIENT_ID: optionalString,
 });
 
@@ -32,7 +31,6 @@ export const env: AppEnv = parsed.success
       VITE_FIREBASE_STORAGE_BUCKET: undefined,
       VITE_FIREBASE_MESSAGING_SENDER_ID: undefined,
       VITE_FIREBASE_APP_ID: undefined,
-      VITE_GEMINI_API_KEY: undefined,
       VITE_GOOGLE_CLIENT_ID: undefined,
     };
 
@@ -41,7 +39,5 @@ export const isFirebaseConfigured = Boolean(
     env.VITE_FIREBASE_PROJECT_ID &&
     env.VITE_FIREBASE_APP_ID,
 );
-
-export const isGeminiConfigured = Boolean(env.VITE_GEMINI_API_KEY);
 
 export const isGoogleCalendarConfigured = Boolean(env.VITE_GOOGLE_CLIENT_ID);

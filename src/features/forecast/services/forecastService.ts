@@ -1,8 +1,7 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
 import { z } from 'zod';
-import { env, isGeminiConfigured } from '@/config/env';
 import { useCalendarStore } from '@/features/calendar/calendarStore';
 import { upsertForecastCalendarEvent } from '@/features/calendar/services/googleCalendarService';
+import { callGeminiProxy } from '@/shared/services/geminiProxyClient';
 import {
   getHouseholdRepository,
   type StorageMode,
@@ -129,23 +128,11 @@ async function askGeminiNormalizationAndForecast(params: {
   existingCanonicals: string[];
   history: PurchaseHistoryEntry[];
 }): Promise<Map<string, GeminiItemResult> | null> {
-  if (!isGeminiConfigured || !env.VITE_GEMINI_API_KEY) {
-    return null;
-  }
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return null;
   }
 
   try {
-    const genAI = new GoogleGenerativeAI(env.VITE_GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({
-      model: 'gemini-3.5-flash-lite',
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.2,
-      },
-    });
-
     const compactHistory = params.history.slice(0, 60).map((h) => ({
       rawName: h.rawName,
       canonicalName: h.canonicalName,
@@ -189,14 +176,11 @@ canonicalName existentes: ${JSON.stringify(params.existingCanonicals)}
 Itens recém-comprados: ${JSON.stringify(newlyPurchased)}
 Histórico recente: ${JSON.stringify(compactHistory)}`;
 
-    const response = await model.generateContent(prompt);
-    const text = response.response
-      .text()
-      .trim()
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/\s*```$/, '')
-      .trim();
+    const text = await callGeminiProxy({
+      prompt,
+      responseMimeType: 'application/json',
+      temperature: 0.2,
+    });
 
     const parsed = GeminiBatchResponseSchema.parse(JSON.parse(text));
     const map = new Map<string, GeminiItemResult>();

@@ -8,7 +8,6 @@ import {
   Clock,
   CheckCircle2,
 } from 'lucide-react';
-import { isGeminiConfigured } from '@/config/env';
 import { useSessionStore } from '@/features/auth/sessionStore';
 import { QuickReminderSheet } from '@/features/calendar/QuickReminderSheet';
 import { useShoppingStore } from '@/features/shopping-list/shoppingStore';
@@ -108,10 +107,10 @@ export function ForecastView() {
           </p>
         </div>
         <StatusBadge
-          variant={isGeminiConfigured ? 'emerald' : 'slate'}
+          variant={mode === 'firebase' ? 'emerald' : 'slate'}
           icon={<Sparkles className="h-3 w-3" />}
         >
-          {isGeminiConfigured ? 'Gemini 3.5' : 'Motor Local'}
+          {mode === 'firebase' ? 'Gemini 3.5' : 'Motor Local'}
         </StatusBadge>
       </div>
 

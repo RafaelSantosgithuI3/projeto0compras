@@ -1,6 +1,5 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
 import { z } from 'zod';
-import { env, isGeminiConfigured } from '@/config/env';
+import { callGeminiProxy } from '@/shared/services/geminiProxyClient';
 import {
   CategorySchema,
   UnitSchema,
@@ -36,8 +35,8 @@ const GeminiRawReceiptSchema = z.object({
   receiptItems: z.array(GeminiReceiptLineSchema).default([]),
 });
 
-type GeminiReceiptLine = z.infer<typeof GeminiReceiptLineSchema>;
-type GeminiRawReceipt = z.infer<typeof GeminiRawReceiptSchema>;
+export type GeminiReceiptLine = z.infer<typeof GeminiReceiptLineSchema>;
+export type GeminiRawReceipt = z.infer<typeof GeminiRawReceiptSchema>;
 
 export interface MatchedReceiptItem {
   itemId: string;
@@ -166,7 +165,7 @@ function findSubsetSumIndices(
  * Passo 3 — Match por Nome/Semântica (suggestedItemId do Gemini)
  * Passo 4 — Sobra: missingFromList (nota) e missingFromReceipt (lista)
  */
-function reconcileReceiptDeterministically(
+export function reconcileReceiptDeterministically(
   raw: GeminiRawReceipt,
   listItems: AuditTargetItem[],
   favorites: FavoriteItem[],
@@ -433,21 +432,9 @@ export async function auditReceiptWithGemini(params: {
   items: AuditTargetItem[];
   favorites: FavoriteItem[];
 }): Promise<ReceiptAuditResult> {
-  if (!isGeminiConfigured || !env.VITE_GEMINI_API_KEY) {
-    throw new Error('VITE_GEMINI_API_KEY não configurada.');
-  }
   if (params.images.length === 0) {
     throw new Error('Adicione ao menos uma foto da nota fiscal.');
   }
-
-  const genAI = new GoogleGenerativeAI(env.VITE_GEMINI_API_KEY);
-  const model = genAI.getGenerativeModel({
-    model: 'gemini-3.5-flash-lite',
-    generationConfig: {
-      responseMimeType: 'application/json',
-      temperature: 0.1,
-    },
-  });
 
   const prompt = `Você é um leitor especialista em notas fiscais de supermercado no Brasil (NFC-e / cupom fiscal).
 Você recebeu ${params.images.length} foto(s) da MESMA nota fiscal (evite duplicar linhas repetidas na borda entre fotos).
@@ -481,21 +468,12 @@ Retorne ESTRITAMENTE JSON válido neste formato (sem markdown):
   ]
 }`;
 
-  const imageParts = params.images.map((img) => ({
-    inlineData: {
-      data: img.base64,
-      mimeType: img.mimeType,
-    },
-  }));
-
-  const response = await model.generateContent([prompt, ...imageParts]);
-  const rawText = response.response
-    .text()
-    .trim()
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/\s*```$/, '')
-    .trim();
+  const rawText = await callGeminiProxy({
+    prompt,
+    images: params.images,
+    responseMimeType: 'application/json',
+    temperature: 0.1,
+  });
 
   let parsedJson: unknown;
   try {
@@ -647,19 +625,6 @@ export async function auditReceiptFromText(params: {
   items: AuditTargetItem[];
   favorites: FavoriteItem[];
 }): Promise<ReceiptAuditResult> {
-  if (!isGeminiConfigured || !env.VITE_GEMINI_API_KEY) {
-    throw new Error('VITE_GEMINI_API_KEY não configurada.');
-  }
-
-  const genAI = new GoogleGenerativeAI(env.VITE_GEMINI_API_KEY);
-  const model = genAI.getGenerativeModel({
-    model: 'gemini-3.5-flash-lite',
-    generationConfig: {
-      responseMimeType: 'application/json',
-      temperature: 0.1,
-    },
-  });
-
   const prompt = `Você é um leitor especialista em NFC-e (Nota Fiscal de Consumidor Eletrônica) do Brasil.
 Abaixo está o texto extraído do portal da SEFAZ e a lista de itens registrados no app.
 
@@ -697,14 +662,11 @@ Retorne ESTRITAMENTE JSON válido neste formato (sem markdown):
   ]
 }`;
 
-  const response = await model.generateContent(prompt);
-  const rawResponse = response.response
-    .text()
-    .trim()
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/\s*```$/, '')
-    .trim();
+  const rawResponse = await callGeminiProxy({
+    prompt,
+    responseMimeType: 'application/json',
+    temperature: 0.1,
+  });
 
   let parsedJson: unknown;
   try {

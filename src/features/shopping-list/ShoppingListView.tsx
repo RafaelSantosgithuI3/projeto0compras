@@ -1,18 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
-  Camera,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Loader2,
-  Pencil,
-  Plus,
-  ShoppingBag,
-  ShoppingCart,
-  Trash2,
-  CheckCircle2,
-} from 'lucide-react';
-import { isGeminiConfigured } from '@/config/env';
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from 'react';
+import { ShoppingBag } from 'lucide-react';
 import { useSessionStore } from '@/features/auth/sessionStore';
 import { useFavoritesStore } from '@/features/favorites/favoritesStore';
 import { ReceiptAuditSheet } from '@/features/receipt-audit/ReceiptAuditSheet';
@@ -20,12 +14,9 @@ import type {
   AuditTargetItem,
   ReceiptAuditResult,
 } from '@/features/receipt-audit/services/receiptAuditService';
-import { Button } from '@/shared/components/Button';
 import { useToastStore } from '@/shared/components/Toast';
 import {
   CATEGORIES,
-  CATEGORY_LIST,
-  UNIT_LIST,
   type CategoryId,
   type ShoppingItem,
   type UnitType,
@@ -34,9 +25,10 @@ import {
   classifyItemCategory,
   getDefaultUnitForCategory,
 } from '@/shared/utils/classifyCategory';
-import { cn } from '@/shared/utils/cn';
-import { formatCurrency } from '@/shared/utils/formatCurrency';
 import { compressImageToBase64 } from '@/shared/utils/imageCompress';
+import { CategoryGroupSection } from './components/CategoryGroupSection';
+import { InCartSection } from './components/InCartSection';
+import { QuickAddBar } from './components/QuickAddBar';
 import { EditItemSheet } from './EditItemSheet';
 import { FinishPurchaseModal } from './FinishPurchaseModal';
 import { LabelScanConfirmSheet } from './LabelScanConfirmSheet';
@@ -47,10 +39,6 @@ import {
   type LabelScanResult,
 } from './services/labelScannerService';
 import { useShoppingStore } from './shoppingStore';
-
-function getInitial(name?: string | null): string {
-  return name?.trim().charAt(0).toUpperCase() || '?';
-}
 
 function parseDecimalQuantity(raw: string): number {
   const cleaned = raw.trim().replace(',', '.');
@@ -77,13 +65,11 @@ export function ShoppingListView() {
     finishPurchase,
   } = useShoppingStore();
 
-  // Estados de recolhimento de categorias e seção "No Carrinho"
   const [collapsedCategories, setCollapsedCategories] = useState<
     Record<string, boolean>
   >({});
   const [showCartSection, setShowCartSection] = useState(true);
 
-  // Barra de adição rápida na parte inferior (polegar)
   const [itemName, setItemName] = useState('');
   const [qtyText, setQtyText] = useState('');
   const [category, setCategory] = useState<CategoryId>('outros');
@@ -92,19 +78,6 @@ export function ShoppingListView() {
   const [isUnitManual, setIsUnitManual] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
 
-  // Atualiza categoria sugerida enquanto o usuário digita (se não escolhida manualmente)
-  useEffect(() => {
-    if (isCategoryManual) return;
-    setCategory(classifyItemCategory(itemName, favorites));
-  }, [itemName, favorites, isCategoryManual]);
-
-  // Atualiza unidade padrão automaticamente para 'kg' em Açougue e 'un' nas demais (se não editada manualmente)
-  useEffect(() => {
-    if (isUnitManual) return;
-    setUnit(getDefaultUnitForCategory(category));
-  }, [category, isUnitManual]);
-
-  // Sheets / Modais / Scanner de Etiquetas
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const [priceTargetId, setPriceTargetId] = useState<string | null>(null);
   const [priceOpenedFromCheck, setPriceOpenedFromCheck] = useState(false);
@@ -114,6 +87,19 @@ export function ShoppingListView() {
   const [isScanningLabel, setIsScanningLabel] = useState(false);
   const [scanSheetOpen, setScanSheetOpen] = useState(false);
   const [scanResult, setScanResult] = useState<LabelScanResult | null>(null);
+
+  useEffect(() => {
+    if (isCategoryManual) return;
+    setCategory(classifyItemCategory(itemName, favorites));
+  }, [itemName, favorites, isCategoryManual]);
+
+  useEffect(() => {
+    if (isUnitManual) return;
+    setUnit(getDefaultUnitForCategory(category));
+  }, [category, isUnitManual]);
+
+  const pendingItems = useMemo(() => items.filter((i) => !i.checked), [items]);
+  const checkedItems = useMemo(() => items.filter((i) => i.checked), [items]);
 
   const priceTarget = useMemo(
     () => (priceTargetId ? (items.find((i) => i.id === priceTargetId) ?? null) : null),
@@ -131,9 +117,6 @@ export function ShoppingListView() {
     [items, scanResult],
   );
 
-  const pendingItems = useMemo(() => items.filter((i) => !i.checked), [items]);
-  const checkedItems = useMemo(() => items.filter((i) => i.checked), [items]);
-
   const groupedPending = useMemo(() => {
     const map = new Map<CategoryId, ShoppingItem[]>();
     for (const item of pendingItems) {
@@ -146,9 +129,18 @@ export function ShoppingListView() {
     );
   }, [pendingItems]);
 
-  const toggleCategoryCollapse = (catId: CategoryId) => {
-    setCollapsedCategories((prev) => ({ ...prev, [catId]: !prev[catId] }));
-  };
+  const cartAuditItems = useMemo<AuditTargetItem[]>(
+    () =>
+      checkedItems.map((i) => ({
+        id: i.id,
+        name: i.name,
+        category: i.category,
+        quantity: i.quantity,
+        unit: i.unit,
+        price: Number((i.quantity * i.unitPrice).toFixed(2)),
+      })),
+    [checkedItems],
+  );
 
   const handleQuickAdd = async (e: FormEvent) => {
     e.preventDefault();
@@ -193,7 +185,7 @@ export function ShoppingListView() {
   };
 
   const handleCameraButtonClick = () => {
-    if (mode === 'demo' || !isGeminiConfigured) {
+    if (mode === 'demo') {
       setScanResult(null);
       setScanSheetOpen(true);
       return;
@@ -212,7 +204,6 @@ export function ShoppingListView() {
 
   const handleCameraFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    // Reseta o input para permitir fotografar novamente em seguida
     e.target.value = '';
     if (!file) return;
 
@@ -248,21 +239,7 @@ export function ShoppingListView() {
     }
   };
 
-  const cartAuditItems = useMemo<AuditTargetItem[]>(
-    () =>
-      checkedItems.map((i) => ({
-        id: i.id,
-        name: i.name,
-        category: i.category,
-        quantity: i.quantity,
-        unit: i.unit,
-        price: Number((i.quantity * i.unitPrice).toFixed(2)),
-      })),
-    [checkedItems],
-  );
-
   const handleApplyCartReceiptAudit = async (audit: ReceiptAuditResult) => {
-    // 1. Match 1-para-1: sobrescreve quantidade, unidade e preço exatos da nota
     for (const matched of audit.matchedItems) {
       const target = checkedItems.find((i) => i.id === matched.itemId);
       if (!target) continue;
@@ -283,7 +260,6 @@ export function ShoppingListView() {
       });
     }
 
-    // 2. Match 1-para-N: remove item genérico antigo e adiciona os itens reais da nota no carrinho
     for (const group of audit.oneToManyMatches) {
       await deleteItem({ houseCode, mode, itemId: group.listItemId });
       for (const ri of group.receiptItems) {
@@ -302,7 +278,6 @@ export function ShoppingListView() {
       }
     }
 
-    // 3. Itens extras da nota -> adiciona direto no carrinho + favoritos
     for (const extra of audit.missingFromList) {
       const qty = extra.quantity > 0 ? extra.quantity : 1;
       const unitPrice = Number((extra.receiptPrice / qty).toFixed(4));
@@ -318,7 +293,6 @@ export function ShoppingListView() {
       });
     }
 
-    // 4. Itens fora da nota -> desmarca do carrinho e zera preço (devolvidos como pendentes na lista)
     for (const missing of audit.missingFromReceipt) {
       const target = checkedItems.find((i) => i.id === missing.itemId);
       if (!target) continue;
@@ -344,10 +318,7 @@ export function ShoppingListView() {
         'success',
       );
     } else {
-      showToast(
-        `Compra salva (${res.itemCount} itens) no histórico!`,
-        'success',
-      );
+      showToast(`Compra salva (${res.itemCount} itens) no histórico!`, 'success');
     }
   };
 
@@ -372,391 +343,82 @@ export function ShoppingListView() {
         </div>
       ) : (
         <>
-          {/* Itens Pendentes Agrupados por Categoria (Recolhíveis) */}
           {groupedPending.length > 0 ? (
             <div className="space-y-3">
-              {groupedPending.map(([catId, groupItems]) => {
-                const meta = CATEGORIES[catId];
-                const isCollapsed = Boolean(collapsedCategories[catId]);
-
-                return (
-                  <section
-                    key={catId}
-                    className="bg-[#3c3c3c] border border-[#4a4a4a] rounded-2xl overflow-hidden"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => toggleCategoryCollapse(catId)}
-                      className="w-full min-h-12 px-4 flex items-center justify-between gap-2 bg-[#343434] hover:bg-[#3f3f3f] transition-colors cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#f5f5f5]">
-                        <span className="text-base leading-none">{meta.emoji}</span>
-                        <span>{meta.label}</span>
-                        <span className="text-[#b0b0b0] font-semibold">
-                          ({groupItems.length})
-                        </span>
-                      </span>
-                      {isCollapsed ? (
-                        <ChevronDown className="h-4 w-4 text-[#b0b0b0]" />
-                      ) : (
-                        <ChevronUp className="h-4 w-4 text-[#b0b0b0]" />
-                      )}
-                    </button>
-
-                    {!isCollapsed ? (
-                      <div className="divide-y divide-[#4a4a4a]">
-                        {groupItems.map((item) => {
-                          const subtotal = item.quantity * item.unitPrice;
-                          return (
-                            <div
-                              key={item.id}
-                              className="flex items-center gap-2 px-3 py-1.5 min-h-[60px] transition-all duration-200"
-                            >
-                              {/* Checkbox 48x48px */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void toggleCheck({ houseCode, mode, item, userName });
-                                  setPriceOpenedFromCheck(true);
-                                  setPriceTargetId(item.id);
-                                }}
-                                aria-label={`Marcar ${item.name} no carrinho`}
-                                className="h-12 w-12 -ml-1 flex items-center justify-center shrink-0 cursor-pointer"
-                              >
-                                <span className="h-6 w-6 rounded-lg border-2 border-[#b0b0b0] hover:border-[#10b981] transition-colors" />
-                              </button>
-
-                              {/* Nome, Qtd e Inicial (toque abre edição) */}
-                              <div
-                                className="flex-1 min-w-0 cursor-pointer py-1"
-                                onClick={() => setEditTargetId(item.id)}
-                              >
-                                <p className="text-sm font-bold text-[#f5f5f5] truncate">
-                                  {item.name}
-                                </p>
-                                <div className="flex items-center gap-2 mt-0.5 text-xs text-[#b0b0b0]">
-                                  <span className="font-semibold text-[#10b981]">
-                                    {String(item.quantity).replace('.', ',')} {item.unit}
-                                  </span>
-                                  {subtotal > 0 ? (
-                                    <span className="text-[#f5f5f5] font-semibold">
-                                      • {formatCurrency(subtotal)}
-                                    </span>
-                                  ) : null}
-                                  <span
-                                    title={`Adicionado por ${item.addedBy}`}
-                                    className="inline-flex h-5 w-5 rounded-full bg-[#212121] border border-[#4a4a4a] text-[10px] font-bold text-[#b0b0b0] items-center justify-center"
-                                  >
-                                    {getInitial(item.addedBy)}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {/* Botão Editar (Pencil) */}
-                              <button
-                                type="button"
-                                onClick={() => setEditTargetId(item.id)}
-                                aria-label={`Editar ${item.name}`}
-                                className="h-12 w-10 rounded-xl text-[#b0b0b0] hover:text-[#f5f5f5] inline-flex items-center justify-center shrink-0 cursor-pointer"
-                              >
-                                <Pencil className="h-4 w-4" />
-                              </button>
-
-                              {/* Botão R$ opcional (48px) */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setPriceOpenedFromCheck(false);
-                                  setPriceTargetId(item.id);
-                                }}
-                                aria-label={`Informar preço de ${item.name}`}
-                                className={cn(
-                                  'h-12 min-w-12 px-2.5 rounded-xl text-xs font-extrabold border transition-colors shrink-0 cursor-pointer',
-                                  item.unitPrice > 0
-                                    ? 'bg-[#10b981]/15 border-[#10b981]/40 text-[#34d399]'
-                                    : 'bg-[#2c2c2c] border-[#4a4a4a] text-[#b0b0b0] hover:text-[#f5f5f5]',
-                                )}
-                              >
-                                R$
-                              </button>
-
-                              {/* Remover */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void deleteItem({ houseCode, mode, itemId: item.id });
-                                  showToast(`"${item.name}" removido`, 'info');
-                                }}
-                                aria-label={`Remover ${item.name}`}
-                                className="h-12 w-10 rounded-xl text-[#b0b0b0] hover:text-[#ef4444] inline-flex items-center justify-center shrink-0 cursor-pointer"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-                  </section>
-                );
-              })}
+              {groupedPending.map(([catId, groupItems]) => (
+                <CategoryGroupSection
+                  key={catId}
+                  categoryId={catId}
+                  items={groupItems}
+                  isCollapsed={Boolean(collapsedCategories[catId])}
+                  onToggleCollapse={(id) =>
+                    setCollapsedCategories((prev) => ({ ...prev, [id]: !prev[id] }))
+                  }
+                  onToggleCheck={(item) => {
+                    void toggleCheck({ houseCode, mode, item, userName });
+                    setPriceOpenedFromCheck(true);
+                    setPriceTargetId(item.id);
+                  }}
+                  onEdit={setEditTargetId}
+                  onEditPrice={(id) => {
+                    setPriceOpenedFromCheck(false);
+                    setPriceTargetId(id);
+                  }}
+                  onDelete={(item) => {
+                    void deleteItem({ houseCode, mode, itemId: item.id });
+                    showToast(`"${item.name}" removido`, 'info');
+                  }}
+                />
+              ))}
             </div>
           ) : null}
 
-          {/* Seção Recolhível "No Carrinho" */}
-          {checkedItems.length > 0 ? (
-            <section className="bg-[#2b2b2b] border border-[#10b981]/30 rounded-2xl overflow-hidden transition-all">
-              <div className="flex items-center justify-between gap-2 px-4 min-h-12 bg-[#10b981]/10">
-                <button
-                  type="button"
-                  onClick={() => setShowCartSection((v) => !v)}
-                  className="flex-1 min-h-12 flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#34d399] cursor-pointer text-left"
-                >
-                  <ShoppingCart className="h-4 w-4" />
-                  <span>No Carrinho ({checkedItems.length})</span>
-                  {showCartSection ? (
-                    <ChevronUp className="h-4 w-4 ml-1" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 ml-1" />
-                  )}
-                </button>
-
-                <Button
-                  size="sm"
-                  onClick={() => setFinishModalOpen(true)}
-                  className="shrink-0"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Finalizar
-                </Button>
-              </div>
-
-              {showCartSection ? (
-                <div className="divide-y divide-[#3c3c3c]">
-                  {checkedItems.map((item) => {
-                    const subtotal = item.quantity * item.unitPrice;
-                    return (
-                      <div
-                        key={item.id}
-                        className="flex items-center gap-2 px-3 py-1.5 min-h-[58px] opacity-85 transition-all duration-200"
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void toggleCheck({ houseCode, mode, item, userName })
-                          }
-                          aria-label={`Desmarcar ${item.name}`}
-                          className="h-12 w-12 -ml-1 flex items-center justify-center shrink-0 cursor-pointer"
-                        >
-                          <span className="h-6 w-6 rounded-lg bg-[#10b981] text-[#111815] flex items-center justify-center">
-                            <Check className="h-4 w-4 stroke-[3]" />
-                          </span>
-                        </button>
-
-                        <div
-                          className="flex-1 min-w-0 cursor-pointer py-1"
-                          onClick={() => setEditTargetId(item.id)}
-                        >
-                          <p className="text-sm font-semibold text-[#b0b0b0] line-through truncate">
-                            {item.name}
-                          </p>
-                          <div className="flex items-center gap-2 mt-0.5 text-xs text-[#b0b0b0]">
-                            <span>
-                              {String(item.quantity).replace('.', ',')} {item.unit}
-                            </span>
-                            {subtotal > 0 ? (
-                              <span className="text-[#34d399] font-semibold">
-                                • {formatCurrency(subtotal)}
-                              </span>
-                            ) : null}
-                            {item.checkedBy ? (
-                              <span
-                                title={`Pego por ${item.checkedBy}`}
-                                className="inline-flex h-5 w-5 rounded-full bg-[#10b981]/20 border border-[#10b981]/40 text-[10px] font-bold text-[#34d399] items-center justify-center"
-                              >
-                                {getInitial(item.checkedBy)}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => setEditTargetId(item.id)}
-                          aria-label={`Editar ${item.name}`}
-                          className="h-12 w-10 rounded-xl text-[#b0b0b0] hover:text-[#f5f5f5] inline-flex items-center justify-center shrink-0 cursor-pointer"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPriceOpenedFromCheck(false);
-                            setPriceTargetId(item.id);
-                          }}
-                          aria-label={`Editar preço de ${item.name}`}
-                          className={cn(
-                            'h-12 min-w-12 px-2.5 rounded-xl text-xs font-extrabold border transition-colors shrink-0 cursor-pointer',
-                            item.unitPrice > 0
-                              ? 'bg-[#10b981]/15 border-[#10b981]/40 text-[#34d399]'
-                              : 'bg-[#3c3c3c] border-[#4a4a4a] text-[#b0b0b0]',
-                          )}
-                        >
-                          R$
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </section>
-          ) : null}
+          <InCartSection
+            items={checkedItems}
+            isExpanded={showCartSection}
+            onToggleExpand={() => setShowCartSection((v) => !v)}
+            onOpenFinishModal={() => setFinishModalOpen(true)}
+            onToggleCheck={(item) =>
+              void toggleCheck({ houseCode, mode, item, userName })
+            }
+            onEdit={setEditTargetId}
+            onEditPrice={(id) => {
+              setPriceOpenedFromCheck(false);
+              setPriceTargetId(id);
+            }}
+          />
         </>
       )}
 
-      {/* Barra Fixa de Adição Rápida no Rodapé (Acessível ao Polegar) */}
-      <div
-        className="fixed inset-x-0 z-30 bg-[#2a2a2a]/95 backdrop-blur-md border-t border-[#4a4a4a] px-3 py-2.5"
-        style={{ bottom: 'calc(var(--safe-bottom) + 4rem)' }}
-      >
-        <div className="max-w-lg mx-auto space-y-2">
-          {showCategoryPicker ? (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsCategoryManual(false);
-                  setCategory(classifyItemCategory(itemName, favorites));
-                }}
-                className={cn(
-                  'px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap cursor-pointer',
-                  !isCategoryManual
-                    ? 'bg-[#10b981] text-[#111815] border-[#10b981]'
-                    : 'bg-[#3c3c3c] text-[#f5f5f5] border-[#4a4a4a]',
-                )}
-              >
-                Auto
-              </button>
-              {CATEGORY_LIST.map((catId) => {
-                const meta = CATEGORIES[catId];
-                const active = isCategoryManual && category === catId;
-                return (
-                  <button
-                    key={catId}
-                    type="button"
-                    onClick={() => {
-                      setCategory(catId);
-                      setIsCategoryManual(true);
-                    }}
-                    className={cn(
-                      'inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap cursor-pointer',
-                      active
-                        ? 'bg-[#10b981] text-[#111815] border-[#10b981]'
-                        : 'bg-[#3c3c3c] text-[#f5f5f5] border-[#4a4a4a]',
-                    )}
-                  >
-                    <span>{meta.emoji}</span>
-                    <span>{meta.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
+      <QuickAddBar
+        cameraInputRef={cameraInputRef}
+        isScanningLabel={isScanningLabel}
+        itemName={itemName}
+        qtyText={qtyText}
+        category={category}
+        isCategoryManual={isCategoryManual}
+        unit={unit}
+        showCategoryPicker={showCategoryPicker}
+        onItemNameChange={setItemName}
+        onQtyTextChange={setQtyText}
+        onSelectAutoCategory={() => {
+          setIsCategoryManual(false);
+          setCategory(classifyItemCategory(itemName, favorites));
+        }}
+        onSelectManualCategory={(catId) => {
+          setCategory(catId);
+          setIsCategoryManual(true);
+        }}
+        onUnitChange={(u) => {
+          setUnit(u);
+          setIsUnitManual(true);
+        }}
+        onToggleCategoryPicker={() => setShowCategoryPicker((v) => !v)}
+        onCameraClick={handleCameraButtonClick}
+        onCameraFileChange={(e) => void handleCameraFileChange(e)}
+        onSubmit={handleQuickAdd}
+      />
 
-          <form onSubmit={handleQuickAdd} className="flex items-center gap-1.5">
-            {/* Input oculto de câmera nativa Android */}
-            <input
-              ref={cameraInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={(e) => void handleCameraFileChange(e)}
-              className="hidden"
-            />
-
-            <button
-              type="button"
-              onClick={handleCameraButtonClick}
-              disabled={isScanningLabel}
-              title="Escanear etiqueta de gôndola ou balança"
-              aria-label="Escanear etiqueta com câmera"
-              className="h-12 w-12 rounded-xl bg-[#3c3c3c] border border-[#4a4a4a] hover:border-[#10b981] text-[#10b981] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-60 transition-colors"
-            >
-              {isScanningLabel ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
-              ) : (
-                <Camera className="h-5 w-5" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowCategoryPicker((v) => !v)}
-              title={`Categoria: ${CATEGORIES[category].label}${isCategoryManual ? '' : ' (auto)'}`}
-              aria-label={`Categoria: ${CATEGORIES[category].label}`}
-              className={cn(
-                'h-12 w-11 rounded-xl border text-lg flex items-center justify-center shrink-0 cursor-pointer transition-colors',
-                itemName.trim() || isCategoryManual
-                  ? 'bg-[#3c3c3c] border-[#10b981]/50'
-                  : 'bg-[#3c3c3c] border-[#4a4a4a]',
-              )}
-            >
-              {itemName.trim() || isCategoryManual
-                ? CATEGORIES[category].emoji
-                : '🏷️'}
-            </button>
-
-            <input
-              type="text"
-              placeholder="Adicionar item..."
-              value={itemName}
-              onChange={(e) => setItemName(e.target.value)}
-              className="flex-1 min-w-0 h-12 px-2.5 rounded-xl bg-[#212121] border border-[#4a4a4a] text-sm font-medium text-[#f5f5f5] placeholder:text-[#b0b0b0] focus:border-[#10b981] outline-none"
-            />
-
-            <input
-              type="text"
-              inputMode="decimal"
-              placeholder={unit === 'kg' ? '0,5' : '1'}
-              value={qtyText}
-              onChange={(e) => {
-                const sanitized = e.target.value.replace(/[^0-9.,]/g, '');
-                setQtyText(sanitized);
-              }}
-              aria-label="Quantidade"
-              className="w-11 h-12 px-1 rounded-xl bg-[#212121] border border-[#4a4a4a] text-xs font-bold text-center text-[#f5f5f5] placeholder:text-[#7c7c7c] focus:border-[#10b981] outline-none shrink-0"
-            />
-
-            <select
-              value={unit}
-              onChange={(e) => {
-                setUnit(e.target.value as UnitType);
-                setIsUnitManual(true);
-              }}
-              aria-label="Unidade"
-              className="w-[50px] h-12 px-0.5 rounded-xl bg-[#212121] border border-[#4a4a4a] text-xs font-bold text-center text-[#10b981] focus:border-[#10b981] outline-none shrink-0 cursor-pointer"
-            >
-              {UNIT_LIST.map((u) => (
-                <option key={u} value={u} className="bg-[#212121] text-[#f5f5f5]">
-                  {u}
-                </option>
-              ))}
-            </select>
-
-            <Button
-              type="submit"
-              size="icon"
-              className="shrink-0"
-              aria-label="Adicionar item à lista"
-            >
-              <Plus className="h-5 w-5 stroke-[2.5]" />
-            </Button>
-          </form>
-        </div>
-      </div>
-
-      {/* BottomSheet de Preço R$ */}
       <PriceInputSheet
         item={priceTarget}
         openedFromCheck={priceOpenedFromCheck}
@@ -775,33 +437,25 @@ export function ShoppingListView() {
         }}
       />
 
-      {/* BottomSheet de Edição do Item */}
       <EditItemSheet
         item={editTarget}
         onClose={() => setEditTargetId(null)}
         onSave={async (itemId, values) => {
-          await updateItemDetails({
-            houseCode,
-            mode,
-            itemId,
-            ...values,
-          });
+          await updateItemDetails({ houseCode, mode, itemId, ...values });
           showToast(`"${values.name}" atualizado!`, 'success');
         }}
       />
 
-      {/* BottomSheet de Confirmação do Scanner de Etiquetas */}
       <LabelScanConfirmSheet
         open={scanSheetOpen}
         scanResult={scanResult}
         matchedItem={scannedMatchedItem}
-        showDemoPicker={mode === 'demo' || !isGeminiConfigured}
+        showDemoPicker={mode === 'demo'}
         onSelectDemoExample={(kind) => {
-          const simulated = createDemoScanSimulation(kind, pendingItems, favorites);
-          setScanResult(simulated);
+          setScanResult(createDemoScanSimulation(kind, pendingItems, favorites));
         }}
         onTriggerRealCamera={
-          isGeminiConfigured
+          mode === 'demo'
             ? () => {
                 setScanSheetOpen(false);
                 cameraInputRef.current?.click();
@@ -845,7 +499,6 @@ export function ShoppingListView() {
         }}
       />
 
-      {/* Modal de Finalizar Compra */}
       <FinishPurchaseModal
         open={finishModalOpen}
         onClose={() => setFinishModalOpen(false)}
@@ -855,7 +508,6 @@ export function ShoppingListView() {
         onConfirm={handleFinishPurchase}
       />
 
-      {/* BottomSheet de Conferência de Nota Fiscal (Carrinho) */}
       <ReceiptAuditSheet
         open={receiptAuditOpen}
         onClose={() => setReceiptAuditOpen(false)}

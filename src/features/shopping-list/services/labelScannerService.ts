@@ -1,6 +1,5 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
 import { z } from 'zod';
-import { env, isGeminiConfigured } from '@/config/env';
+import { callGeminiProxy } from '@/shared/services/geminiProxyClient';
 import {
   CategorySchema,
   UnitSchema,
@@ -34,19 +33,6 @@ export async function scanSupermarketLabel(params: {
   pendingItems: ShoppingItem[];
   favorites: FavoriteItem[];
 }): Promise<LabelScanResult> {
-  if (!isGeminiConfigured || !env.VITE_GEMINI_API_KEY) {
-    throw new Error('VITE_GEMINI_API_KEY não configurada.');
-  }
-
-  const genAI = new GoogleGenerativeAI(env.VITE_GEMINI_API_KEY);
-  const model = genAI.getGenerativeModel({
-    model: 'gemini-3.5-flash-lite',
-    generationConfig: {
-      responseMimeType: 'application/json',
-      temperature: 0.1,
-    },
-  });
-
   const compactPending = params.pendingItems.map((i) => ({
     id: i.id,
     name: i.name,
@@ -93,23 +79,12 @@ REGRAS OBRIGATÓRIAS:
   "category": "mercearia"
 }`;
 
-  const response = await model.generateContent([
+  const rawText = await callGeminiProxy({
     prompt,
-    {
-      inlineData: {
-        data: params.base64,
-        mimeType: params.mimeType,
-      },
-    },
-  ]);
-
-  const rawText = response.response
-    .text()
-    .trim()
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/\s*```$/, '')
-    .trim();
+    images: [{ base64: params.base64, mimeType: params.mimeType }],
+    responseMimeType: 'application/json',
+    temperature: 0.1,
+  });
 
   let parsedJson: unknown;
   try {
