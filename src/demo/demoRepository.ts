@@ -134,6 +134,31 @@ class DemoHouseholdStore {
     this.write(houseCode, data);
   }
 
+  async toggleShoppingItemCheck(
+    houseCode: string,
+    itemId: string,
+    payload: {
+      checked: boolean;
+      checkedBy: string | null;
+      checkedAt: string | null;
+      updatedAt: string;
+    },
+  ): Promise<void> {
+    const data = this.read(houseCode);
+    data.shoppingItems = data.shoppingItems.map((i) =>
+      i.id === itemId
+        ? {
+            ...i,
+            checked: payload.checked,
+            checkedBy: payload.checkedBy,
+            checkedAt: payload.checkedAt,
+            updatedAt: payload.updatedAt,
+          }
+        : i,
+    );
+    this.write(houseCode, data);
+  }
+
   async deleteShoppingItem(houseCode: string, itemId: string): Promise<void> {
     const data = this.read(houseCode);
     data.shoppingItems = data.shoppingItems.filter((i) => i.id !== itemId);

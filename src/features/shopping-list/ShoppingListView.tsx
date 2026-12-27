@@ -31,7 +31,7 @@ import { FinishPurchaseModal } from './FinishPurchaseModal';
 import { PriceInputSheet } from './PriceInputSheet';
 import { useShoppingStore } from './shoppingStore';
 
-function getInitial(name?: string): string {
+function getInitial(name?: string | null): string {
   return name?.trim().charAt(0).toUpperCase() || '?';
 }
 

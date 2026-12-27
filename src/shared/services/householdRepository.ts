@@ -6,6 +6,7 @@ import {
   orderBy,
   query,
   setDoc,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { getFirestoreDb } from '@/config/firebase';
@@ -45,6 +46,16 @@ export interface HouseholdRepository {
     onError?: (err: Error) => void,
   ) => () => void;
   upsertShoppingItem: (houseCode: string, item: ShoppingItem) => Promise<void>;
+  toggleShoppingItemCheck: (
+    houseCode: string,
+    itemId: string,
+    payload: {
+      checked: boolean;
+      checkedBy: string | null;
+      checkedAt: string | null;
+      updatedAt: string;
+    },
+  ) => Promise<void>;
   deleteShoppingItem: (houseCode: string, itemId: string) => Promise<void>;
   removeShoppingItems: (houseCode: string, itemIds: string[]) => Promise<void>;
   upsertFavorite: (houseCode: string, fav: FavoriteItem) => Promise<void>;
@@ -75,7 +86,15 @@ const firestoreRepository: HouseholdRepository = {
             ...docSnap.data(),
             id: docSnap.id,
           });
-          if (parsed.success) items.push(parsed.data);
+          if (parsed.success) {
+            items.push(parsed.data);
+          } else {
+            console.warn(
+              '[Firestore] Item ignorado na validação Zod:',
+              docSnap.id,
+              parsed.error.flatten(),
+            );
+          }
         });
         onData(items);
       },
@@ -156,10 +175,32 @@ const firestoreRepository: HouseholdRepository = {
     const db = getFirestoreDb();
     if (!db) return demoRepository.upsertShoppingItem(houseCode, item);
     const validated = ShoppingItemSchema.parse(item);
+    // Garante ausência de `undefined` no payload enviado ao Firestore
+    const payload = {
+      ...validated,
+      checkedBy: validated.checked ? (validated.checkedBy ?? null) : null,
+      checkedAt: validated.checked ? (validated.checkedAt ?? null) : null,
+    };
     await setDoc(
       doc(db, 'households', houseCode, 'shoppingItems', validated.id),
-      validated,
+      payload,
       { merge: true },
+    );
+  },
+
+  async toggleShoppingItemCheck(houseCode, itemId, payload) {
+    const db = getFirestoreDb();
+    if (!db) {
+      return demoRepository.toggleShoppingItemCheck(houseCode, itemId, payload);
+    }
+    await updateDoc(
+      doc(db, 'households', houseCode, 'shoppingItems', itemId),
+      {
+        checked: payload.checked,
+        checkedBy: payload.checked ? payload.checkedBy : null,
+        checkedAt: payload.checked ? payload.checkedAt : null,
+        updatedAt: payload.updatedAt,
+      },
     );
   },
 

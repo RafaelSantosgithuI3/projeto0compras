@@ -83,7 +83,9 @@ export const useShoppingStore = create<ShoppingState>((set, get) => ({
       set({
         items: get().items.map((i) => (i.id === existing.id ? updated : i)),
       });
-      void repo.upsertShoppingItem(houseCode, updated);
+      repo.upsertShoppingItem(houseCode, updated).catch((err) => {
+        console.error('[Firestore] Erro ao atualizar quantidade do item:', err);
+      });
       return { merged: true, item: updated };
     }
 
@@ -97,13 +99,17 @@ export const useShoppingStore = create<ShoppingState>((set, get) => ({
       unitPrice: input.unitPrice >= 0 ? input.unitPrice : 0,
       checked: false,
       addedBy: userName,
+      checkedBy: null,
+      checkedAt: null,
       createdAt: now,
       updatedAt: now,
     };
 
     // Atualização otimista imediata na UI
     set({ items: [newItem, ...get().items] });
-    void repo.upsertShoppingItem(houseCode, newItem);
+    repo.upsertShoppingItem(houseCode, newItem).catch((err) => {
+      console.error('[Firestore] Erro ao adicionar item:', err);
+    });
 
     // Requisito 4C: Todo item novo adicionado é salvo automaticamente em favorites (sem duplicatas por nome normalizado)
     const fav: FavoriteItem = {
@@ -138,11 +144,13 @@ export const useShoppingStore = create<ShoppingState>((set, get) => ({
   toggleCheck: async ({ houseCode, mode, item, userName }) => {
     const now = new Date().toISOString();
     const nextChecked = !item.checked;
+    const checkedBy = nextChecked ? userName : null;
+    const checkedAt = nextChecked ? now : null;
     const updated: ShoppingItem = {
       ...item,
       checked: nextChecked,
-      checkedBy: nextChecked ? userName : undefined,
-      checkedAt: nextChecked ? now : undefined,
+      checkedBy,
+      checkedAt,
       updatedAt: now,
     };
     // Atualização otimista imediata
@@ -150,7 +158,16 @@ export const useShoppingStore = create<ShoppingState>((set, get) => ({
       items: get().items.map((i) => (i.id === item.id ? updated : i)),
     });
     const repo = getHouseholdRepository(mode);
-    void repo.upsertShoppingItem(houseCode, updated);
+    try {
+      await repo.toggleShoppingItemCheck(houseCode, item.id, {
+        checked: nextChecked,
+        checkedBy,
+        checkedAt,
+        updatedAt: now,
+      });
+    } catch (err) {
+      console.error('[Firestore] Erro ao marcar/desmarcar item:', err);
+    }
   },
 
   deleteItem: async ({ houseCode, mode, itemId }) => {

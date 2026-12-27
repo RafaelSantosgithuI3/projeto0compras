@@ -47,8 +47,8 @@ export const ShoppingItemSchema = z.object({
   unitPrice: z.number().min(0).default(0),
   checked: z.boolean(),
   addedBy: z.string().min(1),
-  checkedBy: z.string().optional(),
-  checkedAt: z.string().optional(),
+  checkedBy: z.string().nullable().optional(),
+  checkedAt: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
